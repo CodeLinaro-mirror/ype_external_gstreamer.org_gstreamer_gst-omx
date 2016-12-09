@@ -29,6 +29,7 @@ libgstomx_la_SOURCES = \
 	gstomxmpeg4videoenc.c \
 	gstomxh264enc.c \
 	gstomxh263enc.c \
+	gstomxh265enc.c \
 	gstomxaacdec.c \
 	gstomxmp3dec.c \
 	gstomxaacenc.c \
@@ -55,6 +56,7 @@ noinst_HEADERS = \
 	gstomxmpeg4videoenc.h \
 	gstomxh264enc.h \
 	gstomxh263enc.h \
+	gstomxh265enc.h \
 	gstomxaacdec.h \
 	gstomxmp3dec.h \
 	gstomxaacenc.h \
@@ -71,6 +73,7 @@ libgstomx_la_CFLAGS = \
 	$(OMX_INCLUDEPATH) \
 	$(GST_GL_CFLAGS) \
 	$(GST_PLUGINS_BASE_CFLAGS) \
+	$(GST_IONBUF_CFLAGS) \
 	$(GST_BASE_CFLAGS) \
 	$(GST_CFLAGS) \
 	$(GMODULE_NO_EXPORT_CFLAGS)
@@ -80,6 +83,7 @@ libgstomx_la_LIBADD = \
 	-lgstaudio-@GST_API_VERSION@ \
 	-lgstpbutils-@GST_API_VERSION@ \
 	-lgstvideo-@GST_API_VERSION@ \
+	-lgstionbuf-@GST_API_VERSION@ \
 	$(GST_BASE_LIBS) \
 	$(GST_LIBS) \
 	$(GMODULE_NO_EXPORT_LIBS)

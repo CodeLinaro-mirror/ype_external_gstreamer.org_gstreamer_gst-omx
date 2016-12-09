@@ -21,13 +21,18 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
-
+#include <stdio.h>
 #include <gst/gst.h>
 #include <gst/video/gstvideometa.h>
 #include <string.h>
-
+#include <media/msm_media_info.h>
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
+#include "OMX_QCOMExtns.h"
+
+
+#define Log2(number, power)  { OMX_U32 temp = number; power = 0; while( (0 == (temp & 0x1)) &&  power < 16) { temp >>=0x1; power++; } }
+#define FractionToQ16(q,num,den) { OMX_U32 power; Log2(den,power); q = num << (16 - power); }
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_enc_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_enc_debug_category
@@ -1056,11 +1061,24 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       port_def.format.video.xFramerate = (info->fps_n) / (info->fps_d);
   }
 
-  GST_DEBUG_OBJECT (self, "Setting inport port definition");
-  if (gst_omx_port_update_port_definition (self->enc_in_port,
-          &port_def) != OMX_ErrorNone)
-    return FALSE;
 
+  if (gst_omx_port_update_port_definition (self->enc_in_port,
+    &port_def) != OMX_ErrorNone)
+    return FALSE;
+  /* update video width and height for omx core*/
+  {
+    OMX_PARAM_PORTDEFINITIONTYPE out_port_def;
+     gst_omx_port_get_port_definition (self->enc_out_port, &out_port_def);
+
+     out_port_def.format.video.nBitrate  = self->target_bitrate;
+     out_port_def.format.video.nFrameWidth = port_def.format.video.nFrameWidth;
+     out_port_def.format.video.nFrameHeight = port_def.format.video.nFrameHeight;
+     FractionToQ16(out_port_def.format.video.xFramerate,(int) (port_def.format.video.xFramerate * 2),2);
+     if (gst_omx_port_update_port_definition (self->enc_out_port,
+           &out_port_def) != OMX_ErrorNone)
+       return FALSE;
+
+  }
   if (klass->set_format) {
     if (!klass->set_format (self, self->enc_in_port, state)) {
       GST_ERROR_OBJECT (self, "Subclass failed to set the new format");
@@ -1079,6 +1097,12 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
 
     GST_OMX_INIT_STRUCT (&config);
     config.nPortIndex = self->enc_out_port->index;
+    err = gst_omx_component_get_parameter (self->enc,
+        OMX_IndexParamVideoBitrate, &config);
+    if (err != OMX_ErrorNone)
+      GST_ERROR_OBJECT (self, "Failed to get bitrate parameter: %s (0x%08x)",
+          gst_omx_error_to_string (err), err);
+
     config.nTargetBitrate = self->target_bitrate;
     config.eControlRate = self->control_rate;
     err = gst_omx_component_set_parameter (self->enc,
@@ -1087,7 +1111,6 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       GST_ERROR_OBJECT (self, "Failed to set bitrate parameter: %s (0x%08x)",
           gst_omx_error_to_string (err), err);
   }
-
   GST_DEBUG_OBJECT (self, "Enabling component");
   if (needs_disable) {
     if (gst_omx_port_set_enabled (self->enc_in_port, TRUE) != OMX_ErrorNone)
@@ -1312,7 +1335,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       gint i, j, height, width;
       guint8 *src, *dest;
       gint src_stride, dest_stride;
-
+      gint lstride,lscanl, cstride;
       outbuf->omx_buf->nFilledLen = 0;
 
       if (!gst_video_frame_map (&frame, info, inbuf, GST_MAP_READ)) {
@@ -1320,49 +1343,34 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
         ret = FALSE;
         break;
       }
-
-      for (i = 0; i < 2; i++) {
-        if (i == 0) {
-          dest_stride = port_def->format.video.nStride;
-          src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 0);
-          /* XXX: Try this if no stride was set */
-          if (dest_stride == 0)
-            dest_stride = src_stride;
-        } else {
-          dest_stride = port_def->format.video.nStride;
-          src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 1);
-
-          /* XXX: Try this if no stride was set */
-          if (dest_stride == 0)
-            dest_stride = src_stride;
-        }
-
-        dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset;
-        if (i == 1)
-          dest +=
-              port_def->format.video.nSliceHeight *
-              port_def->format.video.nStride;
-
-        src = GST_VIDEO_FRAME_COMP_DATA (&frame, i);
-        height = GST_VIDEO_FRAME_COMP_HEIGHT (&frame, i);
-        width = GST_VIDEO_FRAME_COMP_WIDTH (&frame, i) * (i == 0 ? 1 : 2);
-
-        if (dest + dest_stride * height >
-            outbuf->omx_buf->pBuffer + outbuf->omx_buf->nAllocLen) {
-          gst_video_frame_unmap (&frame);
-          GST_ERROR_OBJECT (self, "Invalid output buffer size");
-          ret = FALSE;
-          break;
-        }
-
-        for (j = 0; j < height; j++) {
-          memcpy (dest, src, width);
-          outbuf->omx_buf->nFilledLen += dest_stride;
-          src += src_stride;
-          dest += dest_stride;
-        }
-
+      /* MSM8996: apply with the required MSM NV12 format */
+      src = GST_VIDEO_FRAME_COMP_DATA (&frame, 0);
+      width =  GST_VIDEO_FRAME_COMP_WIDTH (&frame, 0);
+      height =  GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0);
+      src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 0);
+      lstride = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+      lscanl = VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+      cstride = VENUS_UV_STRIDE(COLOR_FMT_NV12, width);
+      dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset;
+      for (i = 0; i < height; i++) {
+         memcpy (dest, src, width);
+         src += src_stride;
+         dest += lstride;
       }
+      GST_DEBUG_OBJECT (self, "yuv copyed width,height,src_stride,lstride,lscanl,cstride = %d %d %d %d %d %d",width,height,src_stride,lstride,lscanl,cstride);
+      src = GST_VIDEO_FRAME_COMP_DATA (&frame, 1);
+      height = GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 1);
+      src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 1);
+      dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset
+         + lstride * lscanl ;
+      for (i = 0; i < height; i++) {
+          memcpy (dest, src, width);
+          src += src_stride;
+          dest += cstride;
+      }
+
+      outbuf->omx_buf->nFilledLen =
+         VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
       gst_video_frame_unmap (&frame);
       ret = TRUE;
       break;
@@ -1533,6 +1541,7 @@ gst_omx_video_enc_handle_frame (GstVideoEncoder * encoder,
     }
 
     self->started = TRUE;
+
     err = gst_omx_port_release_buffer (port, buf);
     if (err != OMX_ErrorNone)
       goto release_error;

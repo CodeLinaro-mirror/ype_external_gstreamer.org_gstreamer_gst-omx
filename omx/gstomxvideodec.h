@@ -83,6 +83,9 @@ struct _GstOMXVideoDec
   GstOMXPort *egl_in_port, *egl_out_port;
   gboolean eglimage;
 #endif
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+  GQuark omx_outbuf_quark;
+#endif
 };
 
 struct _GstOMXVideoDecClass

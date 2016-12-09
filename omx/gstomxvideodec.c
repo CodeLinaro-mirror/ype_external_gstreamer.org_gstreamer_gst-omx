@@ -51,6 +51,10 @@
 #include "gstomxbufferpool.h"
 #include "gstomxvideo.h"
 #include "gstomxvideodec.h"
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+#include "OMX_QCOMExtns.h"
+#include <gst/ionbuf/gstionbuf_meta.h>
+#endif
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_dec_debug_category
@@ -98,6 +102,91 @@ enum
 G_DEFINE_ABSTRACT_TYPE_WITH_CODE (GstOMXVideoDec, gst_omx_video_dec,
     GST_TYPE_VIDEO_DECODER, DEBUG_INIT);
 
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+typedef struct _OMX_DECODER_OUT_BUFFER
+{
+  GstOMXVideoDec *self;
+  GstOMXBuffer *pBuffer;
+} OMX_DECODER_OUT_BUFFER;
+
+static void
+_omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
+{
+
+  if (pOutBuf && pOutBuf->self) {
+    if (gst_omx_component_get_state (pOutBuf->self->dec, 0) > OMX_StateIdle)
+    {
+      gst_omx_port_release_buffer (pOutBuf->self->dec_out_port,pOutBuf->pBuffer);
+    }
+    g_object_unref (pOutBuf->self);
+  }
+  g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
+}
+
+static GstBuffer *
+_omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
+{
+  OMX_DECODER_OUT_BUFFER *pOutBuf;
+  GstBuffer *out_buf;
+
+  if (pBuffer == NULL)
+    return NULL;
+
+  pOutBuf = g_slice_new (OMX_DECODER_OUT_BUFFER);
+  out_buf = gst_buffer_new ();
+  if (out_buf) {
+
+    OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
+    GstIonBufFdMeta *meta;
+    pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
+                    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
+                    pBuffer->omx_buf->pPlatformPrivate)->entryList->entry;
+
+    if (!pPMEMInfo) {
+      GST_ERROR_OBJECT (dec, "Read of ionBufInfo from port buffer failed.");
+      return NULL;
+    }
+    /* MSM:8996- Update the "ion_buf_size" field using the "nFilledLen".
+     * Ideally its expected to get updated from the underlying decoder.
+     */
+    pPMEMInfo->size = pBuffer->omx_buf->nFilledLen;
+
+    GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd);
+
+    meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE);
+
+    if (!meta) {
+      GST_ERROR_OBJECT (dec, "Addition of ionBufInfo metadata to decoder output buffer failed.\n");
+      return NULL;
+   }
+
+    pOutBuf->self = g_object_ref (dec);
+    pOutBuf->pBuffer = pBuffer;
+    gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (out_buf),
+        dec->omx_outbuf_quark, pOutBuf, _omx_out_buffer_destroy);
+
+    GST_BUFFER_PTS (out_buf) =
+      gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
+        OMX_TICKS_PER_SECOND);
+
+    if (pBuffer->omx_buf->nTickCount != 0)
+      GST_BUFFER_DURATION (out_buf) =
+        gst_util_uint64_scale (pBuffer->omx_buf->nTickCount, GST_SECOND,
+          OMX_TICKS_PER_SECOND);
+
+    GST_DEBUG_OBJECT (dec,
+      "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
+      GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
+
+  }
+  else {
+    g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
+    g_assert(0);
+  }
+  return out_buf;
+}
+
+#endif
 static void
 gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
 {
@@ -138,7 +227,10 @@ static void
 gst_omx_video_dec_init (GstOMXVideoDec * self)
 {
   gst_video_decoder_set_packetized (GST_VIDEO_DECODER (self), TRUE);
-
+  /*property default*/
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+  self->omx_outbuf_quark = g_quark_from_static_string ("omx_out_buffer");
+#endif
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
 }
@@ -418,7 +510,6 @@ gst_omx_video_dec_fill_buffer (GstOMXVideoDec * self,
   OMX_PARAM_PORTDEFINITIONTYPE *port_def = &self->dec_out_port->port_def;
   gboolean ret = FALSE;
   GstVideoFrame frame;
-
   if (vinfo->width != port_def->format.video.nFrameWidth ||
       vinfo->height != port_def->format.video.nFrameHeight) {
     GST_ERROR_OBJECT (self, "Resolution do not match: port=%ux%u vinfo=%dx%d",
@@ -561,7 +652,8 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
 #endif
 
   pool = gst_video_decoder_get_buffer_pool (GST_VIDEO_DECODER (self));
-  if (pool) {
+  /* do nit use out_port_pool */
+  if (FALSE) {
     GstAllocator *allocator;
 
     config = gst_buffer_pool_get_config (pool);
@@ -759,12 +851,13 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
   /* If not using EGLImage or trying to use EGLImage failed */
   if (!eglimage) {
     gboolean was_enabled = TRUE;
-
+    OMX_PARAM_PORTDEFINITIONTYPE port_def;
     if (min != port->port_def.nBufferCountActual) {
-      err = gst_omx_port_update_port_definition (port, NULL);
+      /* correctly update port_def.nBufferCountActual */
+      err =  gst_omx_port_get_port_definition (port, &port_def);
       if (err == OMX_ErrorNone) {
-        port->port_def.nBufferCountActual = min;
-        err = gst_omx_port_update_port_definition (port, &port->port_def);
+        port_def.nBufferCountActual = min;
+        err = gst_omx_port_update_port_definition (port, &port_def);
       }
 
       if (err != OMX_ErrorNone) {
@@ -912,7 +1005,8 @@ gst_omx_video_dec_deallocate_output_buffers (GstOMXVideoDec * self)
 #else
   err = gst_omx_port_deallocate_buffers (self->dec_out_port);
 #endif
-
+   /* do we need to release the buffers
+     which have not been returned from waylandsink*/
   return err;
 }
 
@@ -1376,15 +1470,25 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
   gst_omx_video_dec_clean_older_frames (self, buf,
       gst_video_decoder_get_frames (GST_VIDEO_DECODER (self)));
 
+  /* // delete by laisheng :do not drop frame because we have multiqueue
   if (frame
       && (deadline = gst_video_decoder_get_max_decode_time
           (GST_VIDEO_DECODER (self), frame)) < 0) {
     GST_WARNING_OBJECT (self,
         "Frame is too late, dropping (deadline %" GST_TIME_FORMAT ")",
         GST_TIME_ARGS (-deadline));
+#if defined _OMX_ZERO_MEMCOPY_RENDERING_
+  if (buf) {
+      err = gst_omx_port_release_buffer (port, buf);
+      if (err != OMX_ErrorNone)
+        goto release_error;
+  }
+#endif
     flow_ret = gst_video_decoder_drop_frame (GST_VIDEO_DECODER (self), frame);
     frame = NULL;
-  } else if (!frame && (buf->omx_buf->nFilledLen > 0 || buf->eglimage)) {
+  } else
+  //delete end*/
+  if (!frame && (buf->omx_buf->nFilledLen > 0 || buf->eglimage)) {
     GstBuffer *outbuf = NULL;
 
     /* This sometimes happens at EOS or if the input is not properly framed,
@@ -1423,6 +1527,11 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
 
       buf = NULL;
     } else {
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+      outbuf = _omx_out_buffer_create (self, buf);
+
+      buf = NULL;
+#else
       outbuf =
           gst_video_decoder_allocate_output_buffer (GST_VIDEO_DECODER (self));
       if (!gst_omx_video_dec_fill_buffer (self, buf, outbuf)) {
@@ -1430,6 +1539,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         gst_omx_port_release_buffer (port, buf);
         goto invalid_buffer;
       }
+#endif
     }
 
     flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), outbuf);
@@ -1472,6 +1582,18 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
       frame = NULL;
       buf = NULL;
     } else {
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+      if (buf->omx_buf) {
+        frame->output_buffer = _omx_out_buffer_create (self, buf);
+
+        buf = NULL;
+
+        flow_ret =
+          gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
+
+        frame = NULL;
+      }
+#else
       if ((flow_ret =
               gst_video_decoder_allocate_output_frame (GST_VIDEO_DECODER
                   (self), frame)) == GST_FLOW_OK) {
@@ -1491,6 +1613,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
             gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
         frame = NULL;
       }
+#endif
     }
   } else if (frame != NULL) {
     flow_ret = gst_video_decoder_drop_frame (GST_VIDEO_DECODER (self), frame);
@@ -1711,6 +1834,59 @@ gst_omx_video_dec_stop (GstVideoDecoder * decoder)
   return TRUE;
 }
 
+const char *decode_color(OMX_COLOR_FORMATTYPE colorcode) {
+  switch(colorcode) {
+  case OMX_COLOR_FormatUnused: return "OMX_COLOR_FormatUnused";
+  case OMX_COLOR_FormatMonochrome: return "OMX_COLOR_FormatMonochrome";
+  case OMX_COLOR_Format8bitRGB332: return "OMX_COLOR_Format8bitRGB332";
+  case OMX_COLOR_Format12bitRGB444: return "OMX_COLOR_Format12bitRGB444";
+  case OMX_COLOR_Format16bitARGB4444: return "OMX_COLOR_Format16bitARGB4444";
+  case OMX_COLOR_Format16bitARGB1555: return "OMX_COLOR_Format16bitARGB1555";
+  case OMX_COLOR_Format16bitRGB565: return "OMX_COLOR_Format16bitRGB565";
+  case OMX_COLOR_Format16bitBGR565: return "OMX_COLOR_Format16bitBGR565";
+  case OMX_COLOR_Format18bitRGB666: return "OMX_COLOR_Format18bitRGB666";
+  case OMX_COLOR_Format18bitARGB1665: return "OMX_COLOR_Format18bitARGB1665";
+  case OMX_COLOR_Format19bitARGB1666: return "OMX_COLOR_Format19bitARGB1666";
+  case OMX_COLOR_Format24bitRGB888: return "OMX_COLOR_Format24bitRGB888";
+  case OMX_COLOR_Format24bitBGR888: return "OMX_COLOR_Format24bitBGR888";
+  case OMX_COLOR_Format24bitARGB1887: return "OMX_COLOR_Format24bitARGB1887";
+  case OMX_COLOR_Format25bitARGB1888: return "OMX_COLOR_Format25bitARGB1888";
+  case OMX_COLOR_Format32bitBGRA8888: return "OMX_COLOR_Format32bitBGRA8888";
+  case OMX_COLOR_Format32bitARGB8888: return "OMX_COLOR_Format32bitARGB8888";
+  case OMX_COLOR_FormatYUV411Planar: return "OMX_COLOR_FormatYUV411Planar";
+  case OMX_COLOR_FormatYUV411PackedPlanar: return "OMX_COLOR_FormatYUV411PackedPlanar";
+  case OMX_COLOR_FormatYUV420Planar: return "OMX_COLOR_FormatYUV420Planar";
+  case OMX_COLOR_FormatYUV420PackedPlanar: return "OMX_COLOR_FormatYUV420PackedPlanar";
+  case OMX_COLOR_FormatYUV420SemiPlanar: return "OMX_COLOR_FormatYUV420SemiPlanar";
+  case OMX_COLOR_FormatYUV422Planar: return "OMX_COLOR_FormatYUV422Planar";
+  case OMX_COLOR_FormatYUV422PackedPlanar: return "OMX_COLOR_FormatYUV422PackedPlanar";
+  case OMX_COLOR_FormatYUV422SemiPlanar: return "OMX_COLOR_FormatYUV422SemiPlanar";
+  case OMX_COLOR_FormatYCbYCr: return "OMX_COLOR_FormatYCbYCr";
+  case OMX_COLOR_FormatYCrYCb: return "OMX_COLOR_FormatYCrYCb";
+  case OMX_COLOR_FormatCbYCrY: return "OMX_COLOR_FormatCbYCrY";
+  case OMX_COLOR_FormatCrYCbY: return "OMX_COLOR_FormatCrYCbY";
+  case OMX_COLOR_FormatYUV444Interleaved: return "OMX_COLOR_FormatYUV444Interleaved";
+  case OMX_COLOR_FormatRawBayer8bit: return "OMX_COLOR_FormatRawBayer8bit";
+  case OMX_COLOR_FormatRawBayer10bit: return "OMX_COLOR_FormatRawBayer10bit";
+  case OMX_COLOR_FormatRawBayer8bitcompressed: return "OMX_COLOR_FormatRawBayer8bitcompressed";
+  case OMX_COLOR_FormatL2: return "OMX_COLOR_FormatL2";
+  case OMX_COLOR_FormatL4: return "OMX_COLOR_FormatL4";
+  case OMX_COLOR_FormatL8: return "OMX_COLOR_FormatL8";
+  case OMX_COLOR_FormatL16: return "OMX_COLOR_FormatL16";
+  case OMX_COLOR_FormatL24: return "OMX_COLOR_FormatL24";
+  case OMX_COLOR_FormatL32: return "OMX_COLOR_FormatL32";
+  case OMX_COLOR_FormatYUV420PackedSemiPlanar: return "OMX_COLOR_FormatYUV420PackedSemiPlanar";
+  case OMX_COLOR_FormatYUV422PackedSemiPlanar: return "OMX_COLOR_FormatYUV422PackedSemiPlanar";
+  case OMX_COLOR_Format18BitBGR666: return "OMX_COLOR_Format18BitBGR666";
+  case OMX_COLOR_Format24BitARGB6666: return "OMX_COLOR_Format24BitARGB6666";
+  case OMX_COLOR_Format24BitABGR6666: return "OMX_COLOR_Format24BitABGR6666";
+  case OMX_COLOR_FormatKhronosExtensions: return "Khronos reserved value";
+  /* MSM8996: Added to support MSM OMX color format */
+  case OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m: return "OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m";
+  default: return "Unknown color";
+    }
+}
+
 static gboolean
 gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
 {
@@ -1718,7 +1894,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   OMX_ERRORTYPE err;
   GstCaps *comp_supported_caps;
   GList *negotiation_map = NULL, *l;
-  GstCaps *templ_caps, *intersection;
+  GstCaps *templ_caps, *intersection = NULL;
   GstVideoFormat format;
   GstStructure *s;
   const gchar *format_str;
@@ -1726,6 +1902,16 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   GST_DEBUG_OBJECT (self, "Trying to negotiate a video format with downstream");
 
   templ_caps = gst_pad_get_pad_template_caps (GST_VIDEO_DECODER_SRC_PAD (self));
+#if 1
+  GST_OMX_INIT_STRUCT (&param);
+  /* MSM8996: Update the required MSM color format */
+  param.eColorFormat = OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m;
+  param.nPortIndex = self->dec_out_port->index;
+  param.eCompressionFormat = OMX_VIDEO_CodingUnused;
+  param.xFramerate = 25;
+  /* MSM8996: Index for required MSM color format */
+  param.nIndex = 1;
+#else
   intersection =
       gst_pad_peer_query_caps (GST_VIDEO_DECODER_SRC_PAD (self), templ_caps);
   gst_caps_unref (templ_caps);
@@ -1791,6 +1977,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   g_assert (l != NULL);
   g_list_free_full (negotiation_map,
       (GDestroyNotify) gst_omx_video_negotiation_map_free);
+#endif
 
   err =
       gst_omx_component_set_parameter (self->dec,
@@ -1799,8 +1986,20 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
     GST_ERROR_OBJECT (self, "Failed to set video port format: %s (0x%08x)",
         gst_omx_error_to_string (err), err);
   }
+  else {
+  err = gst_omx_component_get_parameter (self->dec, OMX_IndexParamVideoPortFormat,
+      &param);
+  if (err != OMX_ErrorNone) {
+    GST_ERROR_OBJECT (self, "failed to add port %u: %s (0x%08x)",
+        (unsigned) param.nPortIndex, gst_omx_error_to_string (err), err);
+    return err;
+  }
+    GST_DEBUG_OBJECT (self, "Actual OMX_IndexParamVideoPortFormat %u : port %u, coding %#x, colorformat %s, framerate %#x \n",
+	   (unsigned int) param.nIndex, (unsigned int) param.nPortIndex, param.eCompressionFormat, decode_color(param.eColorFormat), (unsigned int) param.xFramerate );
+  }
 
-  gst_caps_unref (intersection);
+  if (intersection)
+    gst_caps_unref (intersection);
   return (err == OMX_ErrorNone);
 }
 
@@ -2156,6 +2355,7 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
   guint offset = 0, size;
   GstClockTime timestamp, duration;
   OMX_ERRORTYPE err;
+  gsize copied = 0;
 
   self = GST_OMX_VIDEO_DEC (decoder);
   klass = GST_OMX_VIDEO_DEC_GET_CLASS (self);
@@ -2303,18 +2503,28 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
       if (GST_CLOCK_TIME_IS_VALID (timestamp))
         buf->omx_buf->nTimeStamp =
             gst_util_uint64_scale (timestamp, OMX_TICKS_PER_SECOND, GST_SECOND);
-      else
+      else {
+	GST_DEBUG_OBJECT(self, "Invalid timestamp  0x%08x\n", (int) buf->omx_buf->nTimeStamp);
         buf->omx_buf->nTimeStamp = 0;
+      }
       buf->omx_buf->nTickCount = 0;
 
       self->started = TRUE;
+
+  GST_DEBUG_OBJECT(self, "Releasing port input buffer %p, nAllocLen %u, nFilledLen %u, nOffset %u",
+		   buf->omx_buf, (unsigned) buf->omx_buf->nAllocLen, (unsigned) buf->omx_buf->nFilledLen, (unsigned) buf->omx_buf->nOffset);
+
       err = gst_omx_port_release_buffer (port, buf);
       gst_buffer_replace (&self->codec_data, NULL);
       if (err != OMX_ErrorNone)
         goto release_error;
+
       /* Acquire new buffer for the actual frame */
       continue;
     }
+
+      GST_DEBUG_OBJECT(self, "Buffer %p, nAllocLen %u, nFilledLen %u, nOffset %u",
+		       buf->omx_buf, (unsigned) buf->omx_buf->nAllocLen, (unsigned) buf->omx_buf->nFilledLen, (unsigned) buf->omx_buf->nOffset);
 
     /* Now handle the frame */
     GST_DEBUG_OBJECT (self, "Passing frame offset %d to the component", offset);
@@ -2323,9 +2533,18 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
      * by the port */
     buf->omx_buf->nFilledLen =
         MIN (size - offset, buf->omx_buf->nAllocLen - buf->omx_buf->nOffset);
-    gst_buffer_extract (frame->input_buffer, offset,
+    /* copy nFilledLen bytes from  (frame->input_buffer + offset) to
+       (buf->omx_buf->pBuffer + buf->omx_buf->nOffset)
+    */
+    copied = gst_buffer_extract (frame->input_buffer, offset,
         buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
         buf->omx_buf->nFilledLen);
+
+    if (copied < buf->omx_buf->nFilledLen) {
+      GST_ERROR_OBJECT(self, "Wanted %u bytes from frame, got %u.", (unsigned) buf->omx_buf->nFilledLen, copied);
+      return GST_FLOW_ERROR;
+    }
+    GST_DEBUG_OBJECT(self, "Copied %u bytes from input frame to port's buffer.",  copied);
 
     if (timestamp != GST_CLOCK_TIME_NONE) {
       buf->omx_buf->nTimeStamp =

@@ -272,8 +272,10 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     GST_OMX_INIT_STRUCT (&config_avcintraperiod);
     config_avcintraperiod.nPortIndex =
         GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+    /*msm8996: gst_omx_component_get_config instead of
+     gst_omx_component_get_parameter */
     err =
-        gst_omx_component_get_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+        gst_omx_component_get_config (GST_OMX_VIDEO_ENC (self)->enc,
         OMX_IndexConfigVideoAVCIntraPeriod, &config_avcintraperiod);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT (self,
@@ -297,7 +299,7 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     }
 
     err =
-        gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+        gst_omx_component_set_config (GST_OMX_VIDEO_ENC (self)->enc,
         OMX_IndexConfigVideoAVCIntraPeriod, &config_avcintraperiod);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT (self,
@@ -346,16 +348,8 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
         param.eProfile = OMX_VIDEO_AVCProfileBaseline;
       } else if (g_str_equal (profile_string, "main")) {
         param.eProfile = OMX_VIDEO_AVCProfileMain;
-      } else if (g_str_equal (profile_string, "extended")) {
-        param.eProfile = OMX_VIDEO_AVCProfileExtended;
       } else if (g_str_equal (profile_string, "high")) {
         param.eProfile = OMX_VIDEO_AVCProfileHigh;
-      } else if (g_str_equal (profile_string, "high-10")) {
-        param.eProfile = OMX_VIDEO_AVCProfileHigh10;
-      } else if (g_str_equal (profile_string, "high-4:2:2")) {
-        param.eProfile = OMX_VIDEO_AVCProfileHigh422;
-      } else if (g_str_equal (profile_string, "high-4:4:4")) {
-        param.eProfile = OMX_VIDEO_AVCProfileHigh444;
       } else {
         goto unsupported_profile;
       }
