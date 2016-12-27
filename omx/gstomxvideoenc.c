@@ -1191,6 +1191,14 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
     gst_video_codec_state_unref (self->input_state);
   self->input_state = gst_video_codec_state_ref (state);
 
+  /* make sure buffer acquired from out port is filled to eliminate
+   * the race condition of buffer incoming and outgoing at first, the race
+   * condition may cause the stream is out of order for specific encoder,
+   * e.g h264enc and h265enc. That results in the beginning frames cannot
+   * be properly decoded for missing sps/pps before IDR frame. */
+  if (OMX_ErrorNone != gst_omx_port_populate (self->enc_out_port))
+    GST_WARNING_OBJECT (self, "Failed to populate out port");
+
   /* Start the srcpad loop again */
   GST_DEBUG_OBJECT (self, "Starting task again");
   self->downstream_flow_ret = GST_FLOW_OK;
