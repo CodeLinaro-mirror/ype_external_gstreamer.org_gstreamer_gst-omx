@@ -22,8 +22,9 @@
 #endif
 
 #include <gst/gst.h>
-
 #include "gstomxh265enc.h"
+
+#include <OMX_QCOMExtns.h>
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_h265_enc_debug_category);
 #define GST_CAT_DEFAULT gst_omx_h265_enc_debug_category
@@ -38,9 +39,15 @@ static GstFlowReturn gst_omx_h265_enc_handle_output_frame (GstOMXVideoEnc *
     self, GstOMXPort * port, GstOMXBuffer * buf, GstVideoCodecFrame * frame);
 static gboolean gst_omx_h265_enc_flush (GstVideoEncoder * enc);
 static gboolean gst_omx_h265_enc_stop (GstVideoEncoder * enc);
+static void gst_omx_h265_enc_set_property (GObject * object, guint prop_id,
+    const GValue * value, GParamSpec * pspec);
+static void gst_omx_h265_enc_get_property (GObject * object, guint prop_id,
+    GValue * value, GParamSpec * pspec);
 enum
 {
-  PROP_0
+  PROP_0,
+  PROP_INLINESPSPPSHEADERS,
+  PROP_INTERVALOFCODINGINTRAFRAMES
 };
 
 /* class initialization */
@@ -49,6 +56,8 @@ enum
   GST_DEBUG_CATEGORY_INIT (gst_omx_h265_enc_debug_category, "omxh265enc", 0, \
       "debug category for gst-omx video encoder base class");
 
+#define GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT      TRUE
+#define GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT 25
 
 #define parent_class gst_omx_h265_enc_parent_class
 G_DEFINE_TYPE_WITH_CODE (GstOMXH265Enc, gst_omx_h265_enc,
@@ -64,6 +73,26 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
   videoenc_class->set_format = GST_DEBUG_FUNCPTR (gst_omx_h265_enc_set_format);
   videoenc_class->get_caps = GST_DEBUG_FUNCPTR (gst_omx_h265_enc_get_caps);
   
+  gobject_class->set_property = gst_omx_h265_enc_set_property;
+  gobject_class->get_property = gst_omx_h265_enc_get_property;
+
+  g_object_class_install_property (gobject_class, PROP_INLINESPSPPSHEADERS,
+          g_param_spec_boolean ("inline-header",
+          "Inline SPS/PPS headers before IDR",
+          "Inline SPS/PPS header before IDR",
+          GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class,
+          PROP_INTERVALOFCODINGINTRAFRAMES,
+          g_param_spec_uint ("interval-intraframes",
+          "Interval of coding Intra frames",
+          "Interval of coding Intra frames", 0,
+          G_MAXUINT,
+          GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
 
   basevideoenc_class->flush = gst_omx_h265_enc_flush;
   basevideoenc_class->stop = gst_omx_h265_enc_stop;
@@ -83,9 +112,49 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
 }
 
 static void
+gst_omx_h265_enc_set_property (GObject * object, guint prop_id,
+    const GValue * value, GParamSpec * pspec)
+{
+  GstOMXH265Enc *self = GST_OMX_H265_ENC (object);
+  switch (prop_id) {
+    case PROP_INLINESPSPPSHEADERS:
+      self->inline_sps_pps_headers = g_value_get_boolean (value);
+      break;
+    case PROP_INTERVALOFCODINGINTRAFRAMES:
+      self->interval_intraframes = g_value_get_uint (value);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+      break;
+  }
+}
+static void
+gst_omx_h265_enc_get_property (GObject * object, guint prop_id, GValue * value,
+    GParamSpec * pspec)
+{
+  GstOMXH265Enc *self = GST_OMX_H265_ENC (object);
+  switch (prop_id) {
+   case PROP_INLINESPSPPSHEADERS:
+      g_value_set_boolean (value, self->inline_sps_pps_headers);
+      break;
+   case PROP_INTERVALOFCODINGINTRAFRAMES:
+      g_value_set_uint (value, self->interval_intraframes);
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+      break;
+  }
+}
+
+static void
 gst_omx_h265_enc_init (GstOMXH265Enc * self)
 {
+  self->inline_sps_pps_headers =
+      GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT;
+  self->interval_intraframes =
+      GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT;
 }
+
 static gboolean
 gst_omx_h265_enc_flush (GstVideoEncoder * enc)
 {
@@ -115,6 +184,8 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
   GstCaps *peercaps;
   OMX_PARAM_PORTDEFINITIONTYPE port_def;
   OMX_VIDEO_PARAM_PROFILELEVELTYPE param;
+  PrependSPSPPSToIDRFramesParams config_inline_header;
+  QOMX_VIDEO_INTRAPERIODTYPE config_hevcintraperiod;
   OMX_ERRORTYPE err;
   const gchar *profile_string, *level_string;
 
@@ -198,6 +269,55 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     GST_ERROR_OBJECT (self,
         "Error setting profile %u and level %u: %s (0x%08x)",
         (guint) param.eProfile, (guint) param.eLevel,
+        gst_omx_error_to_string (err), err);
+    return FALSE;
+  }
+
+  GST_OMX_INIT_STRUCT (&config_inline_header);
+
+  err = gst_omx_component_get_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+      OMX_QcomIndexParamSequenceHeaderWithIDR, &config_inline_header);
+  if (err != OMX_ErrorNone) {
+    GST_ERROR_OBJECT (self,
+        "can't get OMX_QcomIndexParamSequenceHeaderWithIDR %s (0x%08x)",
+        gst_omx_error_to_string (err), err);
+    return FALSE;
+  }
+
+  if (self->inline_sps_pps_headers) {
+    config_inline_header.bEnable = OMX_TRUE;
+  } else {
+    config_inline_header.bEnable = OMX_FALSE;
+  }
+
+  err = gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+      OMX_QcomIndexParamSequenceHeaderWithIDR, &config_inline_header);
+  if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT (self,
+          "can't set OMX_QcomIndexParamSequenceHeaderWithIDR %s (0x%08x)",
+           gst_omx_error_to_string (err), err);
+      return FALSE;
+  }
+
+  GST_OMX_INIT_STRUCT (&config_hevcintraperiod);
+  config_hevcintraperiod.nPortIndex =
+      GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+  err = gst_omx_component_get_config (GST_OMX_VIDEO_ENC (self)->enc,
+      QOMX_IndexConfigVideoIntraperiod, &config_hevcintraperiod);
+  if (err != OMX_ErrorNone) {
+    GST_ERROR_OBJECT (self,
+        "can't get QOMX_IndexConfigVideoIntraperiod %s (0x%08x)",
+        gst_omx_error_to_string (err), err);
+    return FALSE;
+  }
+
+  config_hevcintraperiod.nPFrames = self->interval_intraframes;
+
+  err = gst_omx_component_set_config (GST_OMX_VIDEO_ENC (self)->enc,
+      QOMX_IndexConfigVideoIntraperiod, &config_hevcintraperiod);
+  if (err != OMX_ErrorNone) {
+    GST_ERROR_OBJECT (self,
+        "can't set QOMX_IndexConfigVideoIntraperiod %s (0x%08x)",
         gst_omx_error_to_string (err), err);
     return FALSE;
   }
