@@ -44,6 +44,8 @@ typedef struct _GstOMXH265EncClass GstOMXH265EncClass;
 struct _GstOMXH265Enc
 {
   GstOMXVideoEnc parent;
+  guint32 interval_intraframes;
+  gboolean inline_sps_pps_headers;
   GList *headers;
 };
 
