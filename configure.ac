@@ -205,6 +205,24 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingTheora],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_THEORA, test "x$HAVE_THEORA" = "xyes")
 
+AC_CHECK_DECLS([OMX_VIDEO_CodingVP9],
+  [
+    AC_DEFINE(HAVE_VP9, 1, [OpenMAX IL has VP9 support])
+    HAVE_VP9=yes
+  ], [
+    HAVE_VP9=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_VP9, test "x$HAVE_VP9" = "xyes")
+
+AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
+  [
+    AC_DEFINE(HAVE_HEVC, 1, [OpenMAX IL has HEVC support])
+    HAVE_HEVC=yes
+  ], [
+    HAVE_HEVC=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_HEVC, test "x$HAVE_HEVC" = "xyes")
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,

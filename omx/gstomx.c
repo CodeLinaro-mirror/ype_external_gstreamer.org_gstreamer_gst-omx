@@ -32,8 +32,10 @@
 #include "gstomxmpeg2videodec.h"
 #include "gstomxmpeg4videodec.h"
 #include "gstomxh264dec.h"
+#include "gstomxh265dec.h"
 #include "gstomxh263dec.h"
 #include "gstomxvp8dec.h"
+#include "gstomxvp9dec.h"
 #include "gstomxtheoradec.h"
 #include "gstomxwmvdec.h"
 #include "gstomxmpeg4videoenc.h"
@@ -2274,6 +2276,12 @@ static const GGetTypeFunction types[] = {
 #endif
 #ifdef HAVE_THEORA
       , gst_omx_theora_dec_get_type
+#endif
+#ifdef HAVE_VP9
+      , gst_omx_vp9_dec_get_type
+#endif
+#ifdef HAVE_HEVC
+      , gst_omx_h265_dec_get_type
 #endif
 };
 

@@ -10,6 +10,16 @@ THEORA_C_FILES=gstomxtheoradec.c
 THEORA_H_FILES=gstomxtheoradec.h
 endif
 
+if HAVE_VP9
+VP9_C_FILES=gstomxvp9dec.c
+VP9_H_FILES=gstomxvp9dec.h
+endif
+
+if HAVE_HEVC
+HEVC_C_FILES=gstomxh265dec.c
+HEVC_H_FILES=gstomxh265dec.h
+endif
+
 libgstomx_la_SOURCES = \
 	gstomx.c \
 	gstomxbufferpool.c \
@@ -26,6 +36,8 @@ libgstomx_la_SOURCES = \
 	gstomxwmvdec.c \
 	$(VP8_C_FILES) \
 	$(THEORA_C_FILES) \
+	$(VP9_C_FILES) \
+	$(HEVC_C_FILES) \
 	gstomxmpeg4videoenc.c \
 	gstomxh264enc.c \
 	gstomxh263enc.c \
@@ -53,6 +65,8 @@ noinst_HEADERS = \
 	gstomxwmvdec.h \
 	$(VP8_H_FILES) \
 	$(THEORA_H_FILES) \
+	$(VP9_H_FILES) \
+	$(HEVC_H_FILES) \
 	gstomxmpeg4videoenc.h \
 	gstomxh264enc.h \
 	gstomxh263enc.h \
