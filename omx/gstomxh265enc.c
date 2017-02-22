@@ -47,6 +47,7 @@ enum
 {
   PROP_0,
   PROP_INLINESPSPPSHEADERS,
+  PROP_PERIODICITYOFIDRFRAMES,
   PROP_INTERVALOFCODINGINTRAFRAMES
 };
 
@@ -58,6 +59,7 @@ enum
 
 #define GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT      TRUE
 #define GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT 25
+#define GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT    4
 
 #define parent_class gst_omx_h265_enc_parent_class
 G_DEFINE_TYPE_WITH_CODE (GstOMXH265Enc, gst_omx_h265_enc,
@@ -81,6 +83,14 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
           "Inline SPS/PPS headers before IDR",
           "Inline SPS/PPS header before IDR",
           GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_PERIODICITYOFIDRFRAMES,
+      g_param_spec_uint ("periodicty-idr", "Target Bitrate",
+          "Periodicity of IDR frames",
+          0, G_MAXUINT,
+          GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -120,6 +130,9 @@ gst_omx_h265_enc_set_property (GObject * object, guint prop_id,
     case PROP_INLINESPSPPSHEADERS:
       self->inline_sps_pps_headers = g_value_get_boolean (value);
       break;
+    case PROP_PERIODICITYOFIDRFRAMES:
+      self->periodicty_idr = g_value_get_uint (value);
+      break;
     case PROP_INTERVALOFCODINGINTRAFRAMES:
       self->interval_intraframes = g_value_get_uint (value);
       break;
@@ -137,6 +150,9 @@ gst_omx_h265_enc_get_property (GObject * object, guint prop_id, GValue * value,
    case PROP_INLINESPSPPSHEADERS:
       g_value_set_boolean (value, self->inline_sps_pps_headers);
       break;
+   case PROP_PERIODICITYOFIDRFRAMES:
+      g_value_set_uint (value, self->periodicty_idr);
+      break;
    case PROP_INTERVALOFCODINGINTRAFRAMES:
       g_value_set_uint (value, self->interval_intraframes);
       break;
@@ -151,6 +167,8 @@ gst_omx_h265_enc_init (GstOMXH265Enc * self)
 {
   self->inline_sps_pps_headers =
       GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT;
+  self->periodicty_idr =
+      GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT;
   self->interval_intraframes =
       GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT;
 }
@@ -311,6 +329,7 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     return FALSE;
   }
 
+  config_hevcintraperiod.nIDRPeriod = self->periodicty_idr;
   config_hevcintraperiod.nPFrames = self->interval_intraframes;
 
   err = gst_omx_component_set_config (GST_OMX_VIDEO_ENC (self)->enc,
