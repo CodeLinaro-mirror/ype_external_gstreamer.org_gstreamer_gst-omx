@@ -48,8 +48,11 @@ enum
   PROP_0,
   PROP_INLINESPSPPSHEADERS,
   PROP_PERIODICITYOFIDRFRAMES,
-  PROP_INTERVALOFCODINGINTRAFRAMES
+  PROP_INTERVALOFCODINGINTRAFRAMES,
+  PROP_MULTISLICE_MODE,
+  PROP_MULTISLICE_VALUE
 };
+
 
 /* class initialization */
 
@@ -60,6 +63,27 @@ enum
 #define GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT      TRUE
 #define GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT 25
 #define GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT    4
+#define GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT GST_OMX_H265_ENC_SLICE_MODE_DISABLE
+#define GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT 2048
+
+#define GST_OMX_H265_ENC_SLICE_MODE_TYPE (gst_omx_h265_enc_slice_mode_get_type())
+
+static GType
+gst_omx_h265_enc_slice_mode_get_type(void)
+{
+  static const GEnumValue multislice_mode_types[] = {
+    {GST_OMX_H265_ENC_SLICE_MODE_DISABLE, "disable multi-slice", "disable"},
+    {GST_OMX_H265_ENC_SLICE_MODE_BITS, "multi-slice based on slice size in bits", "bits"},
+    {0, NULL, NULL},
+  };
+
+  static gsize mode = 0;
+  if ( g_once_init_enter( &mode ) ) {
+    GType _mode = g_enum_register_static ("GstOMXH265EncSliceModes", multislice_mode_types);
+    g_once_init_leave( &mode, _mode);
+  }
+  return (GType) mode;
+}
 
 #define parent_class gst_omx_h265_enc_parent_class
 G_DEFINE_TYPE_WITH_CODE (GstOMXH265Enc, gst_omx_h265_enc,
@@ -68,7 +92,7 @@ G_DEFINE_TYPE_WITH_CODE (GstOMXH265Enc, gst_omx_h265_enc,
 static void
 gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
 {
-	GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
+  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
   GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
   GstOMXVideoEncClass *videoenc_class = GST_OMX_VIDEO_ENC_CLASS (klass);
   GstVideoEncoderClass *basevideoenc_class = GST_VIDEO_ENCODER_CLASS (klass);
@@ -79,7 +103,7 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
   gobject_class->get_property = gst_omx_h265_enc_get_property;
 
   g_object_class_install_property (gobject_class, PROP_INLINESPSPPSHEADERS,
-          g_param_spec_boolean ("inline-header",
+      g_param_spec_boolean ("inline-header",
           "Inline SPS/PPS headers before IDR",
           "Inline SPS/PPS header before IDR",
           GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT,
@@ -94,9 +118,8 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
-  g_object_class_install_property (gobject_class,
-          PROP_INTERVALOFCODINGINTRAFRAMES,
-          g_param_spec_uint ("interval-intraframes",
+  g_object_class_install_property (gobject_class, PROP_INTERVALOFCODINGINTRAFRAMES,
+      g_param_spec_uint ("interval-intraframes",
           "Interval of coding Intra frames",
           "Interval of coding Intra frames", 0,
           G_MAXUINT,
@@ -104,6 +127,23 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class, PROP_MULTISLICE_MODE,
+      g_param_spec_enum ("multislice-mode",
+          "Multi slice mode",
+          "Multi slice mode",
+          GST_OMX_H265_ENC_SLICE_MODE_TYPE,
+          GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MULTISLICE_VALUE,
+      g_param_spec_uint ("multislice-value",
+          "Multi slice value based on multi-slice mode",
+          "Multi slice value based on multi-slice mode", 0,
+          G_MAXUINT,
+          GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
   basevideoenc_class->flush = gst_omx_h265_enc_flush;
   basevideoenc_class->stop = gst_omx_h265_enc_stop;
   videoenc_class->cdata.default_src_template_caps = "video/x-h265,"
@@ -136,6 +176,12 @@ gst_omx_h265_enc_set_property (GObject * object, guint prop_id,
     case PROP_INTERVALOFCODINGINTRAFRAMES:
       self->interval_intraframes = g_value_get_uint (value);
       break;
+    case PROP_MULTISLICE_MODE:
+      self->multislice_mode = (GstOMXH265EncSliceMode)g_value_get_enum (value);
+      break;
+    case PROP_MULTISLICE_VALUE:
+      self->multislice_value = g_value_get_uint (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -156,6 +202,12 @@ gst_omx_h265_enc_get_property (GObject * object, guint prop_id, GValue * value,
    case PROP_INTERVALOFCODINGINTRAFRAMES:
       g_value_set_uint (value, self->interval_intraframes);
       break;
+    case PROP_MULTISLICE_MODE:
+      g_value_set_enum (value, self->multislice_mode);
+      break;
+    case PROP_MULTISLICE_VALUE:
+      g_value_set_uint (value, self->multislice_value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -171,6 +223,10 @@ gst_omx_h265_enc_init (GstOMXH265Enc * self)
       GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT;
   self->interval_intraframes =
       GST_OMX_H265_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT;
+  self->multislice_mode =
+      GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT;
+  self->multislice_value =
+      GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT;
 }
 
 static gboolean
@@ -204,6 +260,7 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
   OMX_VIDEO_PARAM_PROFILELEVELTYPE param;
   PrependSPSPPSToIDRFramesParams config_inline_header;
   QOMX_VIDEO_INTRAPERIODTYPE config_hevcintraperiod;
+  OMX_VIDEO_PARAM_ERRORCORRECTIONTYPE error_corr;
   OMX_ERRORTYPE err;
   const gchar *profile_string, *level_string;
 
@@ -341,6 +398,42 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     return FALSE;
   }
 
+  GST_OMX_INIT_STRUCT (&error_corr);
+
+  error_corr.nPortIndex = GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+
+  err =
+      gst_omx_component_get_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+      OMX_IndexParamVideoErrorCorrection, &error_corr);
+
+  if (err != OMX_ErrorNone) {
+    GST_WARNING_OBJECT (self,
+        "Failed to get VideoErrorCorrection param setting");
+    return TRUE;
+  } else {
+    // enable multi-slice
+    switch (self->multislice_mode)
+    {
+      case GST_OMX_H265_ENC_SLICE_MODE_BITS:
+        error_corr.bEnableResync = (self->multislice_value > 0) ? OMX_TRUE : OMX_FALSE;
+        error_corr.nResynchMarkerSpacing = self->multislice_value;
+        break;
+      case GST_OMX_H265_ENC_SLICE_MODE_DISABLE:
+      default:
+        error_corr.bEnableResync = OMX_FALSE;
+        error_corr.nResynchMarkerSpacing = 0;
+        break;
+    }
+    err =
+        gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+          OMX_IndexParamVideoErrorCorrection, &error_corr);
+
+    if (err != OMX_ErrorNone) {
+      GST_WARNING_OBJECT (self,
+            "Failed to set VideoErrorCorrection param setting");
+      return TRUE;
+    }
+  }
   return TRUE;
 
 unsupported_profile:

@@ -42,6 +42,13 @@ G_BEGIN_DECLS
 typedef struct _GstOMXH264Enc GstOMXH264Enc;
 typedef struct _GstOMXH264EncClass GstOMXH264EncClass;
 
+typedef enum _GstOMXH264EncSliceMode
+{
+  GST_OMX_H264_ENC_SLICE_MODE_DISABLE = 0,
+  GST_OMX_H264_ENC_SLICE_MODE_MB = 2,
+  GST_OMX_H264_ENC_SLICE_MODE_BITS = 3
+}GstOMXH264EncSliceMode;
+
 struct _GstOMXH264Enc
 {
   GstOMXVideoEnc parent;
@@ -49,7 +56,8 @@ struct _GstOMXH264Enc
   gboolean inline_sps_pps_headers;
   guint32 periodicty_idr;
   guint32 interval_intraframes;
-
+  GstOMXH264EncSliceMode multislice_mode;
+  guint32 multislice_value;
   GList *headers;
 };
 
