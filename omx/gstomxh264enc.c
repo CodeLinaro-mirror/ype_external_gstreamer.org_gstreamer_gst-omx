@@ -56,15 +56,16 @@ enum
   PROP_PERIODICITYOFIDRFRAMES,
   PROP_INTERVALOFCODINGINTRAFRAMES,
   PROP_MULTISLICE_MODE,
-  PROP_MULTISLICE_VALUE
+  PROP_MULTISLICE_VALUE,
+  PROP_ENTROPY_MODE
 };
-
 
 #define GST_OMX_H264_VIDEO_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT      TRUE
 #define GST_OMX_H264_VIDEO_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT    4
 #define GST_OMX_H264_VIDEO_ENC_INTERVAL_OF_CODING_INTRA_FRAMES_DEFAULT 25
 #define GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT GST_OMX_H264_ENC_SLICE_MODE_DISABLE
 #define GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT 2048
+#define GST_OMX_H264_VIDEO_ENC_ENTROPY_MODE_DEFAULT  GST_OMX_H264_ENC_ENTROPY_MODE_CAVLC
 
 #define GST_OMX_H264_ENC_SLICE_MODE_TYPE (gst_omx_h264_enc_slice_mode_get_type())
 static GType
@@ -84,6 +85,25 @@ gst_omx_h264_enc_slice_mode_get_type(void)
   }
   return (GType) mode;
 }
+
+#define GST_OMX_H264_ENC_ENTROPY_MODE_TYPE (gst_omx_h264_enc_entropy_mode_get_type())
+static GType
+gst_omx_h264_enc_entropy_mode_get_type(void)
+{
+  static const GEnumValue entropy_mode_types[] = {
+    {GST_OMX_H264_ENC_ENTROPY_MODE_CAVLC, "Context Adaptive Variable Length Coding", "CAVLC" },
+    {GST_OMX_H264_ENC_ENTROPY_MODE_CABAC, "Context Adaptive Binary Arithmeatic Coding", "CABAC"},
+    {0, NULL, NULL},
+  };
+
+  static gsize mode = 0;
+  if ( g_once_init_enter( &mode ) ) {
+    GType _mode = g_enum_register_static ("GstOMXH264EncEntropyMode", entropy_mode_types);
+    g_once_init_leave( &mode, _mode);
+  }
+  return (GType) mode;
+}
+
 /* class initialization */
 
 #define DEBUG_INIT \
@@ -154,6 +174,16 @@ gst_omx_h264_enc_class_init (GstOMXH264EncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class,
+      PROP_ENTROPY_MODE,
+      g_param_spec_enum ("entropy-mode",
+          "Entropy mode",
+          "Entropy mode",
+          GST_OMX_H264_ENC_ENTROPY_MODE_TYPE,
+          GST_OMX_H264_VIDEO_ENC_ENTROPY_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
   basevideoenc_class->flush = gst_omx_h264_enc_flush;
   basevideoenc_class->stop = gst_omx_h264_enc_stop;
 
@@ -193,6 +223,9 @@ gst_omx_h264_enc_set_property (GObject * object, guint prop_id,
     case PROP_MULTISLICE_VALUE:
       self->multislice_value = g_value_get_uint (value);
       break;
+    case PROP_ENTROPY_MODE:
+      self->entropy_mode = (GstOMXH264EncEntropyMode)g_value_get_enum (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -221,6 +254,9 @@ gst_omx_h264_enc_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_MULTISLICE_VALUE:
       g_value_set_uint (value, self->multislice_value);
       break;
+    case PROP_ENTROPY_MODE:
+      g_value_set_enum (value, self->entropy_mode);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -240,6 +276,8 @@ gst_omx_h264_enc_init (GstOMXH264Enc * self)
       GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT;
   self->multislice_value =
       GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT;
+  self->entropy_mode =
+      GST_OMX_H264_VIDEO_ENC_ENTROPY_MODE_DEFAULT;
 }
 
 static gboolean
@@ -467,6 +505,15 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
 
     avc_param.nSliceHeaderSpacing = (GST_OMX_H264_ENC_SLICE_MODE_MB == self->multislice_mode) ?
        self->multislice_value : 0;
+
+    if ( (param.eProfile == OMX_VIDEO_AVCProfileMain) ||
+         (param.eProfile == OMX_VIDEO_AVCProfileHigh) ){
+       if (self->entropy_mode == GST_OMX_H264_ENC_ENTROPY_MODE_CABAC)
+       {
+          avc_param.bEntropyCodingCABAC = OMX_TRUE;
+       }
+    }
+
     err =
         gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
               OMX_IndexParamVideoAvc, &avc_param);

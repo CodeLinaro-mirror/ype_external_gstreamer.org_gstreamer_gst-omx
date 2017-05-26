@@ -49,6 +49,12 @@ typedef enum _GstOMXH264EncSliceMode
   GST_OMX_H264_ENC_SLICE_MODE_BITS = 3
 }GstOMXH264EncSliceMode;
 
+typedef enum _GstOMXH264EncEntropyMode
+{
+   GST_OMX_H264_ENC_ENTROPY_MODE_CAVLC = 0,
+   GST_OMX_H264_ENC_ENTROPY_MODE_CABAC = 1
+}GstOMXH264EncEntropyMode;
+
 struct _GstOMXH264Enc
 {
   GstOMXVideoEnc parent;
@@ -58,6 +64,7 @@ struct _GstOMXH264Enc
   guint32 interval_intraframes;
   GstOMXH264EncSliceMode multislice_mode;
   guint32 multislice_value;
+  GstOMXH264EncEntropyMode entropy_mode;
   GList *headers;
 };
 
