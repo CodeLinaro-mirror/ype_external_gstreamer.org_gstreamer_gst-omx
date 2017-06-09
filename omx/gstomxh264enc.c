@@ -57,7 +57,8 @@ enum
   PROP_INTERVALOFCODINGINTRAFRAMES,
   PROP_MULTISLICE_MODE,
   PROP_MULTISLICE_VALUE,
-  PROP_ENTROPY_MODE
+  PROP_ENTROPY_MODE,
+  PROP_MULTSLICEINFO_EXTRADATA
 };
 
 #define GST_OMX_H264_VIDEO_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT      TRUE
@@ -66,6 +67,7 @@ enum
 #define GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT GST_OMX_H264_ENC_SLICE_MODE_DISABLE
 #define GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT 2048
 #define GST_OMX_H264_VIDEO_ENC_ENTROPY_MODE_DEFAULT  GST_OMX_H264_ENC_ENTROPY_MODE_CAVLC
+#define GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT  FALSE
 
 #define GST_OMX_H264_ENC_SLICE_MODE_TYPE (gst_omx_h264_enc_slice_mode_get_type())
 static GType
@@ -133,6 +135,14 @@ gst_omx_h264_enc_class_init (GstOMXH264EncClass * klass)
           "Inline SPS/PPS headers before IDR",
           "Inline SPS/PPS header before IDR",
           GST_OMX_H264_VIDEO_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MULTSLICEINFO_EXTRADATA,
+      g_param_spec_boolean ("multisliceinfo-extradata-enable",
+          "multisliceinfo-extradata-enable",
+          "Multislice info extradata enable",
+          GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -226,6 +236,9 @@ gst_omx_h264_enc_set_property (GObject * object, guint prop_id,
     case PROP_ENTROPY_MODE:
       self->entropy_mode = (GstOMXH264EncEntropyMode)g_value_get_enum (value);
       break;
+    case PROP_MULTSLICEINFO_EXTRADATA:
+      self->multisliceinfo_extradata_enable = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -257,6 +270,9 @@ gst_omx_h264_enc_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_ENTROPY_MODE:
       g_value_set_enum (value, self->entropy_mode);
       break;
+    case PROP_MULTSLICEINFO_EXTRADATA:
+      g_value_set_boolean (value, self->multisliceinfo_extradata_enable);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -278,6 +294,8 @@ gst_omx_h264_enc_init (GstOMXH264Enc * self)
       GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT;
   self->entropy_mode =
       GST_OMX_H264_VIDEO_ENC_ENTROPY_MODE_DEFAULT;
+  self->multisliceinfo_extradata_enable =
+      GST_OMX_H264_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT;
 }
 
 static gboolean
@@ -477,9 +495,10 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
         gst_omx_component_get_parameter (GST_OMX_VIDEO_ENC (self)->enc,
         OMX_IndexParamVideoErrorCorrection, &error_corr);
     if (err != OMX_ErrorNone) {
-      GST_WARNING_OBJECT (self,
-        "Failed to get VideoErrorCorrection param setting");
-      return TRUE;
+      GST_ERROR_OBJECT (self,
+        "Failed to get VideoErrorCorrection param setting, %s (0x%08x)",
+        gst_omx_error_to_string (err), err);
+      return FALSE;
     }
 
     error_corr.nResynchMarkerSpacing = self->multislice_value;
@@ -488,9 +507,30 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
     err = gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
           OMX_IndexParamVideoErrorCorrection, &error_corr);
     if (err != OMX_ErrorNone) {
-      GST_WARNING_OBJECT (self,
-            "Failed to set VideoErrorCorrection param setting");
-      return TRUE;
+      GST_ERROR_OBJECT (self,
+            "Failed to set VideoErrorCorrection param setting, %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      return FALSE;
+    }
+
+    if (GST_OMX_H264_ENC_SLICE_MODE_DISABLE != self->multislice_mode)
+    {
+       QOMX_INDEXEXTRADATATYPE extra_data;
+       GST_OMX_INIT_STRUCT(&extra_data);
+       extra_data.nPortIndex = GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+       extra_data.nIndex = (OMX_INDEXTYPE)OMX_ExtraDataVideoEncoderSliceInfo;
+       extra_data.bEnabled = OMX_TRUE;
+       err = gst_omx_component_set_parameter(GST_OMX_VIDEO_ENC (self)->enc,
+                          OMX_QcomIndexParamIndexExtraDataType,
+                          &extra_data);
+       if (err != OMX_ErrorNone)
+       {
+          GST_ERROR_OBJECT (self,
+               "Failed to set OMX_QcomIndexParamIndexExtraDataType param setting, %s (0x%08x)",
+               gst_omx_error_to_string (err), err);
+          return FALSE;
+       }
+       GST_DEBUG_OBJECT (self, "OMX_ExtraDataVideoEncoderSliceInfo enabled" );
     }
   }else{
     GST_OMX_INIT_STRUCT (&avc_param);
@@ -519,9 +559,10 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
               OMX_IndexParamVideoAvc, &avc_param);
 
     if (err != OMX_ErrorNone) {
-       GST_WARNING_OBJECT (self,
-            "Failed to set OMX_IndexParamVideoAvc param setting");
-      return TRUE;
+       GST_ERROR_OBJECT (self,
+            "Failed to set OMX_IndexParamVideoAvc param setting, %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      return FALSE;
     }
   }
   return TRUE;

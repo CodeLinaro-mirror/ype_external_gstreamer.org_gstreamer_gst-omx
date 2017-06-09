@@ -65,6 +65,7 @@ struct _GstOMXH264Enc
   GstOMXH264EncSliceMode multislice_mode;
   guint32 multislice_value;
   GstOMXH264EncEntropyMode entropy_mode;
+  gboolean multisliceinfo_extradata_enable;
   GList *headers;
 };
 

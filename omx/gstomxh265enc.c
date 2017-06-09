@@ -50,7 +50,8 @@ enum
   PROP_PERIODICITYOFIDRFRAMES,
   PROP_INTERVALOFCODINGINTRAFRAMES,
   PROP_MULTISLICE_MODE,
-  PROP_MULTISLICE_VALUE
+  PROP_MULTISLICE_VALUE,
+  PROP_MULTSLICEINFO_EXTRADATA
 };
 
 
@@ -65,6 +66,7 @@ enum
 #define GST_OMX_H265_ENC_PERIODICITY_OF_IDR_FRAMES_DEFAULT    4
 #define GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT GST_OMX_H265_ENC_SLICE_MODE_DISABLE
 #define GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT 2048
+#define GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT  FALSE
 
 #define GST_OMX_H265_ENC_SLICE_MODE_TYPE (gst_omx_h265_enc_slice_mode_get_type())
 
@@ -107,6 +109,14 @@ gst_omx_h265_enc_class_init (GstOMXH265EncClass * klass)
           "Inline SPS/PPS headers before IDR",
           "Inline SPS/PPS header before IDR",
           GST_OMX_H265_ENC_INLINE_SPS_PPS_HEADERS_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MULTSLICEINFO_EXTRADATA,
+      g_param_spec_boolean ("multisliceinfo-extradata-enable",
+          "multisliceinfo-extradata-enable",
+          "Multislice info extradata enable",
+          GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -182,6 +192,9 @@ gst_omx_h265_enc_set_property (GObject * object, guint prop_id,
     case PROP_MULTISLICE_VALUE:
       self->multislice_value = g_value_get_uint (value);
       break;
+    case PROP_MULTSLICEINFO_EXTRADATA:
+      self->multisliceinfo_extradata_enable = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -208,6 +221,9 @@ gst_omx_h265_enc_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_MULTISLICE_VALUE:
       g_value_set_uint (value, self->multislice_value);
       break;
+    case PROP_MULTSLICEINFO_EXTRADATA:
+      g_value_set_boolean (value, self->multisliceinfo_extradata_enable);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -227,6 +243,8 @@ gst_omx_h265_enc_init (GstOMXH265Enc * self)
       GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_MODE_DEFAULT;
   self->multislice_value =
       GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_VALUE_DEFAULT;
+  self->multisliceinfo_extradata_enable =
+      GST_OMX_H265_VIDEO_ENC_MULTI_SLICE_INFO_EXTRADATA_DEFAULT;
 }
 
 static gboolean
@@ -429,9 +447,29 @@ gst_omx_h265_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
           OMX_IndexParamVideoErrorCorrection, &error_corr);
 
     if (err != OMX_ErrorNone) {
-      GST_WARNING_OBJECT (self,
-            "Failed to set VideoErrorCorrection param setting");
+      GST_ERROR_OBJECT (self,
+            "Failed to set VideoErrorCorrection param setting, %s (0x%08x)",
+             gst_omx_error_to_string (err), err);
       return TRUE;
+    }
+    if (GST_OMX_H265_ENC_SLICE_MODE_DISABLE != self->multislice_mode)
+    {
+       QOMX_INDEXEXTRADATATYPE extra_data;
+       GST_OMX_INIT_STRUCT(&extra_data);
+       extra_data.nPortIndex = GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+       extra_data.nIndex = (OMX_INDEXTYPE)OMX_ExtraDataVideoEncoderSliceInfo;
+       extra_data.bEnabled = OMX_TRUE;
+       err = gst_omx_component_set_parameter(GST_OMX_VIDEO_ENC (self)->enc,
+                          OMX_QcomIndexParamIndexExtraDataType,
+                          &extra_data);
+       if (err != OMX_ErrorNone)
+       {
+          GST_ERROR_OBJECT (self,
+               "Failed to set OMX_QcomIndexParamIndexExtraDataType param setting, %s (0x%08x)",
+               gst_omx_error_to_string (err), err);
+          return FALSE;
+       }
+       GST_DEBUG_OBJECT (self, "OMX_ExtraDataVideoEncoderSliceInfo enabled" );
     }
   }
   return TRUE;
@@ -526,7 +564,7 @@ gst_omx_h265_enc_handle_output_frame (GstOMXVideoEnc * enc, GstOMXPort * port,
     GstOMXBuffer * buf, GstVideoCodecFrame * frame)
 {
   GstOMXH265Enc *self = GST_OMX_H265_ENC (enc);
-  GST_DEBUG_OBJECT (self, "buf->omx_buf->nFlags = %p",buf->omx_buf->nFlags);
+  GST_DEBUG_OBJECT (self, "buf->omx_buf->nFlags = 0x%x",buf->omx_buf->nFlags);
   if (buf->omx_buf->nFlags & OMX_BUFFERFLAG_CODECCONFIG) {
     /* The codec data is /VPS/SPS/PPS with a startcode => bytestream stream format
      * For bytestream stream format the VPS/SPS/PPS is only in-stream and not

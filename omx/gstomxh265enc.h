@@ -55,6 +55,7 @@ struct _GstOMXH265Enc
   guint32 periodicty_idr;
   GstOMXH265EncSliceMode multislice_mode;
   guint32 multislice_value;
+  gboolean multisliceinfo_extradata_enable;
   GList *headers;
 };
 
