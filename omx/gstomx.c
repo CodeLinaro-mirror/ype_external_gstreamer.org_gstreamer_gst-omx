@@ -47,7 +47,6 @@
 #include "gstomxaacenc.h"
 #include "gstomxanalogaudiosink.h"
 #include "gstomxhdmiaudiosink.h"
-#include <string.h>
 
 GST_DEBUG_CATEGORY (gstomx_debug);
 #define GST_CAT_DEFAULT gstomx_debug
@@ -628,8 +627,7 @@ EmptyBufferDone (OMX_HANDLETYPE hComponent, OMX_PTR pAppData,
 
   /* add the frame to the skipped_frames list
    only applied to omx encoder component*/
-  if(strstr(comp->name, "encoder") != NULL) 
-  {
+  if (GST_IS_OMX_VIDEO_ENC (comp->parent)) {
     GstOMXVideoEnc *enc = (GstOMXVideoEnc *) comp->parent;
     GstOMXVideoEncClass *klass = GST_OMX_VIDEO_ENC_GET_CLASS (enc);
 

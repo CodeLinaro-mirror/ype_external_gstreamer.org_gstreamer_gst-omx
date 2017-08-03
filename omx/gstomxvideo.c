@@ -28,7 +28,6 @@
 
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
-#include <string.h>
 
 GST_DEBUG_CATEGORY (gst_omx_video_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_debug_category
@@ -202,10 +201,8 @@ gst_omx_video_find_nearest_frame (GstOMXBuffer * buf, GList * frames)
   g_list_foreach (frames, (GFunc) gst_video_codec_frame_unref, NULL);
   g_list_free (frames);
 
-  /* release the skipped frame 
-    only applied for encoder*/
-  if(strstr(buf->port->comp->name, "encoder") != NULL)
-  {
+  /* release the skipped frame only applied for encoder*/
+  if (GST_IS_OMX_VIDEO_ENC (buf->port->comp->parent)) {
     GstOMXVideoEnc *enc = (GstOMXVideoEnc *) buf->port->comp->parent;
     GstOMXVideoEncClass *klass = GST_OMX_VIDEO_ENC_GET_CLASS (enc);
 
