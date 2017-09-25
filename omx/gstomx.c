@@ -623,21 +623,7 @@ EmptyBufferDone (OMX_HANDLETYPE hComponent, OMX_PTR pAppData,
   GST_LOG_OBJECT (comp->parent, "%s port %u emptied buffer %p (%p)",
       comp->name, buf->port->index, buf, buf->omx_buf->pBuffer);
 
-  gst_omx_component_send_message (comp, msg);
-
-  /* add the frame to the skipped_frames list
-   only applied to omx encoder component*/
-  if (GST_IS_OMX_VIDEO_ENC (comp->parent)) {
-    GstOMXVideoEnc *enc = (GstOMXVideoEnc *) comp->parent;
-    GstOMXVideoEncClass *klass = GST_OMX_VIDEO_ENC_GET_CLASS (enc);
-
-    g_mutex_lock (&enc->frame_lock);
-    if (klass->cdata.hacks & GST_OMX_HACK_SKIP_INPUT_BUFS) {
-      GST_DEBUG_OBJECT (enc, "add frame %p to skipped_frames", buf->frame);
-      enc->skipped_frames = g_list_append (enc->skipped_frames, buf->frame);
-    }
-    g_mutex_unlock (&enc->frame_lock);
-  }
+  gst_omx_component_send_message (comp, msg);  
 
   return OMX_ErrorNone;
 }
@@ -2502,8 +2488,6 @@ gst_omx_parse_hacks (gchar ** hacks)
       hacks_flags |= GST_OMX_HACK_NO_COMPONENT_ROLE;
     else if (g_str_equal (*hacks, "no-disable-outport"))
       hacks_flags |= GST_OMX_HACK_NO_DISABLE_OUTPORT;
-    else if (g_str_equal (*hacks, "skip-input-bufs"))
-      hacks_flags |= GST_OMX_HACK_SKIP_INPUT_BUFS;
     else
       GST_WARNING ("Unknown hack: %s", *hacks);
     hacks++;

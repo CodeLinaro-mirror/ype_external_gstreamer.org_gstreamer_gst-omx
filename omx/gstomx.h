@@ -47,7 +47,6 @@
 
 #include <OMX_Core.h>
 #include <OMX_Component.h>
-#include <gst/video/gstvideoutils.h>
 
 #ifdef USE_OMX_TARGET_RPI
 #include <OMX_Broadcom.h>
@@ -131,11 +130,6 @@ G_BEGIN_DECLS
  * when setting the format until the output format is known.
  */
 #define GST_OMX_HACK_NO_DISABLE_OUTPORT                               G_GUINT64_CONSTANT (0x0000000000000100)
-
-/* If the component may skip input buffers for specific RC mode.
- * Happens with Qualcomm's OpenMax implementation.
- */
-#define GST_OMX_HACK_SKIP_INPUT_BUFS                                  G_GUINT64_CONSTANT (0x0000000000000200)
 
 typedef struct _GstOMXCore GstOMXCore;
 typedef struct _GstOMXPort GstOMXPort;
@@ -296,7 +290,6 @@ struct _GstOMXBuffer {
   /* TRUE if this is an EGLImage */
   gboolean eglimage;
 
-  GstVideoCodecFrame *frame;
 };
 
 struct _GstOMXClassData {

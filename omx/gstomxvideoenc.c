@@ -94,9 +94,6 @@ static GstFlowReturn gst_omx_video_enc_drain (GstOMXVideoEnc * self,
 static GstFlowReturn gst_omx_video_enc_handle_output_frame (GstOMXVideoEnc *
     self, GstOMXPort * port, GstOMXBuffer * buf, GstVideoCodecFrame * frame);
 
-static gboolean gst_omx_video_enc_sink_event (GstOMXVideoEnc * encoder,
-    GstEvent * event);
-
 enum
 {
   PROP_0,
@@ -214,7 +211,6 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
   video_encoder_class->propose_allocation =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_propose_allocation);
   video_encoder_class->getcaps = GST_DEBUG_FUNCPTR (gst_omx_video_enc_getcaps);
-  video_encoder_class->sink_event = GST_DEBUG_FUNCPTR (gst_omx_video_enc_sink_event);
 
   klass->cdata.type = GST_OMX_COMPONENT_TYPE_FILTER;
   klass->cdata.default_sink_template_caps = "video/x-raw, "
@@ -239,7 +235,6 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
 
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
-  g_mutex_init (&self->frame_lock);
 }
 
 static gboolean
@@ -484,7 +479,6 @@ gst_omx_video_enc_finalize (GObject * object)
 
   g_mutex_clear (&self->drain_lock);
   g_cond_clear (&self->drain_cond);
-  g_mutex_clear (&self->frame_lock);
 
   G_OBJECT_CLASS (gst_omx_video_enc_parent_class)->finalize (object);
 }
@@ -596,12 +590,6 @@ gst_omx_video_enc_change_state (GstElement * element, GstStateChange transition)
 
       self->draining = FALSE;
       self->started = FALSE;
-      g_mutex_lock (&self->frame_lock);
-      if (self->skipped_frames) {
-        g_list_free (self->skipped_frames);
-        self->skipped_frames = NULL;
-      }
-      g_mutex_unlock (&self->frame_lock);
       break;
     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
       break;
@@ -610,14 +598,6 @@ gst_omx_video_enc_change_state (GstElement * element, GstStateChange transition)
         gst_omx_port_set_flushing (self->enc_in_port, 5 * GST_SECOND, TRUE);
       if (self->enc_out_port)
         gst_omx_port_set_flushing (self->enc_out_port, 5 * GST_SECOND, TRUE);
-
-      g_mutex_lock (&self->frame_lock);
-      if (self->skipped_frames) {
-        g_list_free (self->skipped_frames);
-        self->skipped_frames = NULL;
-      }
-      g_mutex_unlock (&self->frame_lock);
-
       g_mutex_lock (&self->drain_lock);
       self->draining = FALSE;
       g_cond_broadcast (&self->drain_cond);
@@ -1522,25 +1502,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       outbuf->omx_buf->nFilledLen =
          VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
       gst_video_frame_unmap (&frame);
-      ret = TRUE;
-
-      /* mark the corresponding frame for omx_buf */
-      {
-        GstOMXVideoEncClass *klass = GST_OMX_VIDEO_ENC_GET_CLASS (self);
-        if (klass->cdata.hacks & GST_OMX_HACK_SKIP_INPUT_BUFS) {
-          GList *l, *frames;
-          frames = gst_video_encoder_get_frames (GST_VIDEO_ENCODER (self));
-          for (l = frames; l; l = l->next) {
-            GstVideoCodecFrame *tmp = l->data;
-            if (tmp->input_buffer == inbuf) {
-              outbuf->frame = tmp;
-              break;
-            }
-          }
-          g_list_foreach (frames, (GFunc) gst_video_codec_frame_unref, NULL);
-          g_list_free (frames);
-        }
-      }
+      ret = TRUE;      
       break;
     }
     default:
@@ -1899,20 +1861,3 @@ gst_omx_video_enc_getcaps (GstVideoEncoder * encoder, GstCaps * filter)
   }
 }
 
-static gboolean
-gst_omx_video_enc_sink_event (GstOMXVideoEnc * encoder,
-    GstEvent * event)
-{
-  switch (GST_EVENT_TYPE (event)) {
-    case GST_EVENT_FLUSH_STOP:
-      g_mutex_lock (&encoder->frame_lock);
-      if (encoder->skipped_frames) {
-        g_list_free (encoder->skipped_frames);
-        encoder->skipped_frames = NULL;
-      }
-      g_mutex_unlock (&encoder->frame_lock);
-  }
-  return
-    GST_VIDEO_ENCODER_CLASS
-    (gst_omx_video_enc_parent_class)->sink_event (encoder, event);
-}

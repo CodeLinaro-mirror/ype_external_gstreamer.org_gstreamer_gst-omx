@@ -27,13 +27,10 @@
 #endif
 
 #include "gstomxvideo.h"
-#include "gstomxvideoenc.h"
 
 GST_DEBUG_CATEGORY (gst_omx_video_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_debug_category
 
-static void gst_omx_video_skipped_frame_release (GstVideoCodecFrame *frame,
-    GstOMXVideoEnc * enc);
 
 GstVideoFormat
 gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
@@ -201,53 +198,6 @@ gst_omx_video_find_nearest_frame (GstOMXBuffer * buf, GList * frames)
   g_list_foreach (frames, (GFunc) gst_video_codec_frame_unref, NULL);
   g_list_free (frames);
 
-  /* release the skipped frame only applied for encoder*/
-  if (GST_IS_OMX_VIDEO_ENC (buf->port->comp->parent)) {
-    GstOMXVideoEnc *enc = (GstOMXVideoEnc *) buf->port->comp->parent;
-    GstOMXVideoEncClass *klass = GST_OMX_VIDEO_ENC_GET_CLASS (enc);
-
-    g_mutex_lock (&enc->frame_lock);
-    if ((klass->cdata.hacks & GST_OMX_HACK_SKIP_INPUT_BUFS)
-        && enc->skipped_frames) {
-      /* before releasing skipped frame, the matched frame should be
-       * removed from the skipped_frames list in order to avoid
-       * releasing it.
-       */
-      if (best)
-        enc->skipped_frames = g_list_remove (enc->skipped_frames, best);
-
-      if (enc->skipped_frames)
-        g_list_foreach (enc->skipped_frames,
-            (GFunc) gst_omx_video_skipped_frame_release, enc);
-    }
-    g_mutex_unlock (&enc->frame_lock);
-  }
-
   return best;
 }
 
-static void
-gst_omx_video_skipped_frame_release (GstVideoCodecFrame *frame,
-    GstOMXVideoEnc *enc)
-{
-  /* remove the released frame from the skipped_frames list */
-  if (enc->skipped_frames) {
-    GST_DEBUG_OBJECT (enc, "removing frame %p from skipped_frames", frame);
-    enc->skipped_frames = g_list_remove (enc->skipped_frames, frame);
-
-    /* check if the frame is finished for EmptyBufferDone
-     * may occurs behind it was matched as the best frame
-     */
-    if (frame->ref_count > 0) {
-      GST_DEBUG_OBJECT (enc, "releasing frame %p", frame);
-      /* Use release_frame instrea of frame_unref here
-       * for the baseclass list has the frame and frame_unref
-       * cannot remove it from the list.
-       * Also ref the frame in order to release the frame.
-       */
-      g_assert (frame_ref_count == 1);
-      gst_video_codec_frame_ref (frame);
-      gst_video_encoder_release_frame (GST_VIDEO_ENCODER (enc), frame);
-    }
-  }
-}

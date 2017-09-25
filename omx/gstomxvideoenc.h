@@ -81,8 +81,6 @@ struct _GstOMXVideoEnc
   guint32 init_quant_b_frames;
 
   GstFlowReturn downstream_flow_ret;
-  GMutex frame_lock;
-  GList *skipped_frames;
 };
 
 struct _GstOMXVideoEncClass
