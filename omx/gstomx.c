@@ -31,6 +31,8 @@
 #include "gstomxmjpegdec.h"
 #include "gstomxmpeg2videodec.h"
 #include "gstomxmpeg4videodec.h"
+#include "gstomxdivx311videodec.h"
+#include "gstomxdivxvideodec.h"
 #include "gstomxh264dec.h"
 #include "gstomxh265dec.h"
 #include "gstomxh263dec.h"
@@ -2282,6 +2284,10 @@ static const GGetTypeFunction types[] = {
 #endif
 #ifdef HAVE_HEVC
       , gst_omx_h265_dec_get_type
+#endif
+#ifdef HAVE_DIVX
+      , gst_omx_divx_video_dec_get_type
+      , gst_omx_divx311_video_dec_get_type
 #endif
 };
 

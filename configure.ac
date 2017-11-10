@@ -223,6 +223,15 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_HEVC, test "x$HAVE_HEVC" = "xyes")
 
+AC_CHECK_DECLS([OMX_VIDEO_CodingDIVX],
+  [
+    AC_DEFINE(HAVE_DIVX, 1, [OpenMAX IL has DIVX support])
+    HAVE_DIVX=yes
+  ], [
+    HAVE_DIVX=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_DIVX, test "x$HAVE_DIVX" = "xyes")
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,
