@@ -232,6 +232,23 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingDIVX],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_DIVX, test "x$HAVE_DIVX" = "xyes")
 
+AC_CHECK_HEADER([OMX_QCOMExtns.h],
+      [HAVE_QCOM_EXT=yes],
+      [HAVE_QCOM_EXT=no])
+if test "x$HAVE_QCOM_EXT" = "xyes"; then
+    QCOM_EXT_HEADERS="#include <OMX_QCOMExtns.h>"
+else
+    QCOM_EXT_HEADERS=
+fi
+AC_CHECK_MEMBER([PrependSPSPPSToIDRFramesParams.bEnable],
+  [
+    NO_DEF_SPSPPSPAR=no
+  ], [
+    AC_DEFINE(NO_DEF_SPSPPSPAR, 1, [SPSPPS PAR external support])
+    NO_DEF_SPSPPSPAR=yes
+  ], [[$QCOM_EXT_HEADERS]])
+AM_CONDITIONAL(NO_DEF_SPSPPSPAR, test "x$NO_DEF_SPSPPSPAR" = "xyes")
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,
