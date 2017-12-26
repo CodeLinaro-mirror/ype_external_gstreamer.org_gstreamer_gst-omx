@@ -513,7 +513,7 @@ gst_omx_h264_enc_set_format (GstOMXVideoEnc * enc, GstOMXPort * port,
       return FALSE;
     }
 
-    if (GST_OMX_H264_ENC_SLICE_MODE_DISABLE != self->multislice_mode)
+    if ((GST_OMX_H264_ENC_SLICE_MODE_DISABLE != self->multislice_mode) && self->multisliceinfo_extradata_enable)
     {
        QOMX_INDEXEXTRADATATYPE extra_data;
        GST_OMX_INIT_STRUCT(&extra_data);
