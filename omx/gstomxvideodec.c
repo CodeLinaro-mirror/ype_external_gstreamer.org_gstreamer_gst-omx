@@ -86,6 +86,8 @@ static OMX_ERRORTYPE gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec *
     self);
 static OMX_ERRORTYPE gst_omx_video_dec_deallocate_output_buffers (GstOMXVideoDec
     * self);
+static void gst_omx_video_dec_get_recttype (GstOMXVideoDec * self,
+    OMX_CONFIG_RECTTYPE *rect, OMX_PARAM_PORTDEFINITIONTYPE *port_def);
 
 enum
 {
@@ -1022,6 +1024,9 @@ gst_omx_video_dec_reconfigure_output_port (GstOMXVideoDec * self)
   GstVideoCodecState *state;
   OMX_PARAM_PORTDEFINITIONTYPE port_def;
   GstVideoFormat format;
+  OMX_CONFIG_RECTTYPE rect;
+
+  GST_OMX_INIT_STRUCT (&rect);
 
   /* At this point the decoder output port is disabled */
 
@@ -1040,10 +1045,11 @@ gst_omx_video_dec_reconfigure_output_port (GstOMXVideoDec * self)
       self->eglimage = TRUE;
 
       gst_omx_port_get_port_definition (self->dec_out_port, &port_def);
+      gst_omx_video_dec_get_recttype (self, &rect, &port_def);
       GST_VIDEO_DECODER_STREAM_LOCK (self);
       state = gst_video_decoder_set_output_state (GST_VIDEO_DECODER (self),
-          GST_VIDEO_FORMAT_RGBA, port_def.format.video.nFrameWidth,
-          port_def.format.video.nFrameHeight, self->input_state);
+          GST_VIDEO_FORMAT_RGBA, rect.nWidth,
+          rect.nHeight, self->input_state);
 
       /* at this point state->caps is NULL */
       if (state->caps)
@@ -1221,17 +1227,18 @@ gst_omx_video_dec_reconfigure_output_port (GstOMXVideoDec * self)
     err = OMX_ErrorUndefined;
     goto done;
   }
+  gst_omx_video_dec_get_recttype (self, &rect, &port_def);
 
   GST_DEBUG_OBJECT (self,
       "Setting output state: format %s (%d), width %u, height %u",
       gst_video_format_to_string (format),
       port_def.format.video.eColorFormat,
-      (guint) port_def.format.video.nFrameWidth,
-      (guint) port_def.format.video.nFrameHeight);
+      (guint) rect.nWidth,
+      (guint) rect.nHeight);
 
   state = gst_video_decoder_set_output_state (GST_VIDEO_DECODER (self),
-      format, port_def.format.video.nFrameWidth,
-      port_def.format.video.nFrameHeight, self->input_state);
+      format, rect.nWidth,
+      rect.nHeight, self->input_state);
 
   if (!gst_video_decoder_negotiate (GST_VIDEO_DECODER (self))) {
     gst_video_codec_state_unref (state);
@@ -1362,7 +1369,8 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
   }
 
   if (!gst_pad_has_current_caps (GST_VIDEO_DECODER_SRC_PAD (self)) ||
-      acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE) {
+      acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE ||
+      acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
     GstVideoCodecState *state;
     OMX_PARAM_PORTDEFINITIONTYPE port_def;
     GstVideoFormat format;
@@ -1395,6 +1403,8 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
       if (err != OMX_ErrorNone)
         goto reconfigure_error;
     } else {
+      OMX_CONFIG_RECTTYPE rect;
+      GST_OMX_INIT_STRUCT (&rect);
       /* Just update caps */
       GST_VIDEO_DECODER_STREAM_LOCK (self);
 
@@ -1415,16 +1425,19 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         goto caps_failed;
       }
 
+      //check the rectangle info
+      gst_omx_video_dec_get_recttype (self, &rect, &port_def);
+
       GST_DEBUG_OBJECT (self,
           "Setting output state: format %s (%d), width %u, height %u",
           gst_video_format_to_string (format),
           port_def.format.video.eColorFormat,
-          (guint) port_def.format.video.nFrameWidth,
-          (guint) port_def.format.video.nFrameHeight);
+          (guint) rect.nWidth,
+          (guint) rect.nHeight);
 
       state = gst_video_decoder_set_output_state (GST_VIDEO_DECODER (self),
-          format, port_def.format.video.nFrameWidth,
-          port_def.format.video.nFrameHeight, self->input_state);
+          format, rect.nWidth,
+          rect.nHeight, self->input_state);
 
       /* Take framerate and pixel-aspect-ratio from sinkpad caps */
 
@@ -2812,4 +2825,23 @@ gst_omx_video_dec_decide_allocation (GstVideoDecoder * bdec, GstQuery * query)
   gst_object_unref (pool);
 
   return TRUE;
+}
+
+static void
+gst_omx_video_dec_get_recttype (GstOMXVideoDec * self,
+    OMX_CONFIG_RECTTYPE *rect,
+    OMX_PARAM_PORTDEFINITIONTYPE *port_def)
+{
+  GstOMXPort *port = self->dec_out_port;
+
+  if (OMX_ErrorNone != gst_omx_component_get_config (port->comp,
+       OMX_IndexConfigCommonOutputCrop, rect)) {
+    rect->nLeft = 0;
+    rect->nTop = 0;
+    rect->nWidth = port_def->format.video.nFrameWidth;
+    rect->nHeight = port_def->format.video.nFrameHeight;
+  } else
+    GST_DEBUG_OBJECT (self,
+        "got rectangles info: left %d, top %d, width %u, height %u",
+        rect->nLeft, rect->nTop, rect->nWidth, rect->nHeight);
 }

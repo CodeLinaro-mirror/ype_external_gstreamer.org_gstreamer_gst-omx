@@ -149,7 +149,8 @@ typedef enum {
   /* The port is EOS */
   GST_OMX_ACQUIRE_BUFFER_EOS,
   /* A fatal error happened */
-  GST_OMX_ACQUIRE_BUFFER_ERROR
+  GST_OMX_ACQUIRE_BUFFER_ERROR,
+  GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED
 } GstOMXAcquireBufferReturn;
 
 struct _GstOMXCore {
@@ -178,6 +179,7 @@ typedef enum {
   GST_OMX_MESSAGE_PORT_SETTINGS_CHANGED,
   GST_OMX_MESSAGE_BUFFER_FLAG,
   GST_OMX_MESSAGE_BUFFER_DONE,
+  GST_OMX_MESSAGE_PORT_RECT_CHANGED
 } GstOMXMessageType;
 
 typedef enum {
@@ -240,6 +242,9 @@ struct _GstOMXPort {
    */
   gint settings_cookie;
   gint configured_settings_cookie;
+
+  guint pending_bufs_before_rect_change;
+  gboolean rect_changed;
 };
 
 struct _GstOMXComponent {

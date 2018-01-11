@@ -335,6 +335,29 @@ gst_omx_component_handle_messages (GstOMXComponent * comp)
 
         break;
       }
+      case GST_OMX_MESSAGE_PORT_RECT_CHANGED:{
+        OMX_U32 index = msg->content.port_settings_changed.port;
+        GstOMXPort *port = NULL;
+
+        GST_DEBUG_OBJECT (comp->parent, "%s rectangle crop changed (port %u)",
+            comp->name, index);
+
+        port = gst_omx_component_get_port (comp, index);
+        if (!port)
+          break;
+
+        if (port->port_def.eDir != OMX_DirOutput) {
+          GST_WARNING_OBJECT (comp->parent,
+              "rect crop should happened on out port");
+          break;
+        }
+        port->pending_bufs_before_rect_change =
+          g_queue_get_length (&port->pending_buffers);
+        port->rect_changed = TRUE;
+        GST_DEBUG_OBJECT (comp->parent, "%s pending rect change buffers %u",
+            port->pending_bufs_before_rect_change);
+        break;
+      }
       case GST_OMX_MESSAGE_BUFFER_FLAG:{
         GstOMXPort *port = NULL;
         OMX_U32 index = msg->content.buffer_flag.port;
@@ -535,14 +558,8 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
     }
     case OMX_EventPortSettingsChanged:
     {
-      /* MSM8996: When receiving the OMX port setting change event with index
-       * "OMX_IndexConfigCommonOutputCrop" lets not invoke the omx port
-       * reconfiguration as port disable is not required for msm omx.
-       * FIXME: Update the renderer configuration. */
-      if (nData2 != OMX_IndexConfigCommonOutputCrop)
-      {
-        GstOMXMessage *msg = g_slice_new (GstOMXMessage);
-        OMX_U32 index;
+      GstOMXMessage *msg = g_slice_new (GstOMXMessage);
+      OMX_U32 index;
 
       if (!(comp->hacks &
               GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_NDATA_PARAMETER_SWAP)) {
@@ -551,20 +568,24 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
         index = nData2;
       }
 
-
       if (index == 0
-          && (comp->hacks &
-              GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_PORT_0_TO_1))
-        index = 1;
+        && (comp->hacks &
+            GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_PORT_0_TO_1))
+      index = 1;
 
-
-      msg->type = GST_OMX_MESSAGE_PORT_SETTINGS_CHANGED;
-      msg->content.port_settings_changed.port = index;
-      GST_DEBUG_OBJECT (comp->parent, "%s settings changed (port index: %u)",
-          comp->name, (guint) msg->content.port_settings_changed.port);
-
-          gst_omx_component_send_message (comp, msg);
-	  }
+      if (nData2 == OMX_IndexParamPortDefinition)
+      {
+        msg->type = GST_OMX_MESSAGE_PORT_SETTINGS_CHANGED;
+        msg->content.port_settings_changed.port = index;
+        GST_DEBUG_OBJECT (comp->parent, "%s settings changed (port index: %u)",
+            comp->name, (guint) msg->content.port_settings_changed.port);
+      } else if (nData2 == OMX_IndexConfigCommonOutputCrop) {
+        msg->type = GST_OMX_MESSAGE_PORT_RECT_CHANGED;
+        msg->content.port_settings_changed.port = index;
+        GST_DEBUG_OBJECT (comp->parent, "%s rectangle changed (port index: %u)",
+            comp->name, (guint) msg->content.port_settings_changed.port);
+      }
+      gst_omx_component_send_message (comp, msg);
       break;
     }
     case OMX_EventBufferFlag:{
@@ -1321,6 +1342,9 @@ retry:
           comp->name, port->index);
       _buf = g_queue_pop_head (&port->pending_buffers);
 
+      if (port->pending_bufs_before_rect_change > 0)
+        port->pending_bufs_before_rect_change--;
+
       ret = GST_OMX_ACQUIRE_BUFFER_OK;
       goto done;
     }
@@ -1335,11 +1359,30 @@ retry:
           "buffers pending", comp->name, port->index);
       _buf = g_queue_pop_head (&port->pending_buffers);
 
+      if (port->pending_bufs_before_rect_change > 0)
+        port->pending_bufs_before_rect_change--;
+
       ret = GST_OMX_ACQUIRE_BUFFER_OK;
       goto done;
     }
 
     ret = GST_OMX_ACQUIRE_BUFFER_EOS;
+    goto done;
+  }
+
+  if (port->port_def.eDir == OMX_DirOutput &&
+      port->rect_changed == TRUE) {
+    if (port->pending_bufs_before_rect_change > 0) {
+      GST_DEBUG_OBJECT (comp->parent, "%s output port %u has rect change"
+          "pending buffer", comp->parent);
+      _buf = g_queue_pop_head (&port->pending_buffers);
+
+      port->pending_bufs_before_rect_change--;
+      ret = GST_OMX_ACQUIRE_BUFFER_OK;
+      goto done;
+    }
+    port->rect_changed = FALSE;
+    ret = GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED;
     goto done;
   }
 
