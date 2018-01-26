@@ -26,6 +26,7 @@
 #include "config.h"
 #endif
 
+#include "OMX_QCOMExtns.h"
 #include "gstomxvideo.h"
 
 GST_DEBUG_CATEGORY (gst_omx_video_debug_category);
@@ -72,6 +73,10 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
     case OMX_COLOR_Format32bitBGRA8888:
       /* Same issue as OMX_COLOR_Format32bitARGB8888 */
       format = GST_VIDEO_FORMAT_ARGB;
+      break;
+    case QOMX_COLOR_Format32bitRGBA8888:
+      /* Same issue as OMX_COLOR_Format32bitRGBA8888 */
+      format = GST_VIDEO_FORMAT_RGBA;
       break;
     case OMX_COLOR_Format16bitRGB565:
       format = GST_VIDEO_FORMAT_RGB16;

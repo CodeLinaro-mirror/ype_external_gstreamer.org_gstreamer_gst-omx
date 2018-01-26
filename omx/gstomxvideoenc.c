@@ -1126,6 +1126,9 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       case GST_VIDEO_FORMAT_NV12:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
         break;
+      case GST_VIDEO_FORMAT_RGBA:
+        port_def.format.video.eColorFormat = QOMX_COLOR_Format32bitRGBA8888;
+        break;
       default:
         GST_ERROR_OBJECT (self, "Unsupported format %s",
             gst_video_format_to_string (info->finfo->format));
@@ -1171,7 +1174,11 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
           (port_def.format.video.nStride *
           ((port_def.format.video.nFrameHeight + 1) / 2));
       break;
-
+    case QOMX_COLOR_Format32bitRGBA8888:
+      port_def.nBufferSize =
+          (VENUS_RGB_STRIDE(COLOR_FMT_RGBA8888, port_def.format.video.nFrameWidth)
+          * VENUS_RGB_SCANLINES(COLOR_FMT_RGBA8888, port_def.format.video.nFrameHeight) * 4) ;
+      break;
     default:
       g_assert_not_reached ();
   }
@@ -1465,9 +1472,9 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       break;
     }
     case GST_VIDEO_FORMAT_NV12:{
-      gint i, j, height, width;
+      gint i, height, width;
       guint8 *src, *dest;
-      gint src_stride, dest_stride;
+      gint src_stride;
       gint lstride,lscanl, cstride;
       outbuf->omx_buf->nFilledLen = 0;
 
@@ -1490,7 +1497,9 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
          src += src_stride;
          dest += lstride;
       }
-      GST_DEBUG_OBJECT (self, "yuv copyed width,height,src_stride,lstride,lscanl,cstride = %d %d %d %d %d %d",width,height,src_stride,lstride,lscanl,cstride);
+      GST_DEBUG_OBJECT (self,
+          "Copy NV12 with width,height,src_stride,lstride,lscanl,cstride =  %d %d %d %d %d %d",
+           width,height,src_stride,lstride,lscanl,cstride);
       src = GST_VIDEO_FRAME_COMP_DATA (&frame, 1);
       height = GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 1);
       src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 1);
@@ -1506,6 +1515,42 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
          VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
       gst_video_frame_unmap (&frame);
       ret = TRUE;      
+      break;
+    }
+    case GST_VIDEO_FORMAT_RGBA:{
+      gint i, height, width;
+      guint8 *src, *dest;
+      gint src_stride;
+      gint lstride,lscanl;
+      outbuf->omx_buf->nFilledLen = 0;
+
+      if (!gst_video_frame_map (&frame, info, inbuf, GST_MAP_READ)) {
+        GST_ERROR_OBJECT (self, "Invalid input buffer size");
+        ret = FALSE;
+        break;
+      }
+
+      /* MSM8996: apply with the required MSM RGBA8888 format */
+      src = GST_VIDEO_FRAME_COMP_DATA (&frame, 0);
+      width =  GST_VIDEO_FRAME_COMP_WIDTH (&frame, 0);
+      height =  GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0);
+      src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 0);
+      lstride = VENUS_RGB_STRIDE(COLOR_FMT_RGBA8888, width);
+      lscanl = VENUS_RGB_SCANLINES(COLOR_FMT_RGBA8888, height);
+      dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset;
+      for (i = 0; i < height; i++) {
+         memcpy (dest, src, width*4);
+         src += src_stride;
+         dest += lstride;
+      }
+      GST_DEBUG_OBJECT (self,
+         "Copy RGBA8888 with width,height,src_stride,lstride,lscanl,%d %d %d %d %d",
+          width,height,src_stride,lstride,lscanl);
+
+      outbuf->omx_buf->nFilledLen =
+         VENUS_BUFFER_SIZE(COLOR_FMT_RGBA8888, width, height);
+      gst_video_frame_unmap (&frame);
+      ret = TRUE;
       break;
     }
     default:
