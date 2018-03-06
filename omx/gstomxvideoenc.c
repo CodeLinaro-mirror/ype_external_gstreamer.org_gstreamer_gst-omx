@@ -1201,7 +1201,8 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
     OMX_PARAM_PORTDEFINITIONTYPE out_port_def;
      gst_omx_port_get_port_definition (self->enc_out_port, &out_port_def);
 
-     out_port_def.format.video.nBitrate  = self->target_bitrate;
+     if (self->target_bitrate != 0xffffffff)
+       out_port_def.format.video.nBitrate  = self->target_bitrate;
      out_port_def.format.video.nFrameWidth = port_def.format.video.nFrameWidth;
      out_port_def.format.video.nFrameHeight = port_def.format.video.nFrameHeight;
      FractionToQ16(out_port_def.format.video.xFramerate,(int) (port_def.format.video.xFramerate * 2),2);
