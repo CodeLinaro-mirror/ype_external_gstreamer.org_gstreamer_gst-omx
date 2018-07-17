@@ -1900,6 +1900,7 @@ const char *decode_color(OMX_COLOR_FORMATTYPE colorcode) {
   case OMX_COLOR_FormatKhronosExtensions: return "Khronos reserved value";
   /* MSM8996: Added to support MSM OMX color format */
   case OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m: return "OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m";
+  case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed: return "QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed";
   default: return "Unknown color";
     }
 }
@@ -1919,16 +1920,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   GST_DEBUG_OBJECT (self, "Trying to negotiate a video format with downstream");
 
   templ_caps = gst_pad_get_pad_template_caps (GST_VIDEO_DECODER_SRC_PAD (self));
-#if 1
-  GST_OMX_INIT_STRUCT (&param);
-  /* MSM8996: Update the required MSM color format */
-  param.eColorFormat = OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m;
-  param.nPortIndex = self->dec_out_port->index;
-  param.eCompressionFormat = OMX_VIDEO_CodingUnused;
-  param.xFramerate = 25;
-  /* MSM8996: Index for required MSM color format */
-  param.nIndex = 1;
-#else
+
   intersection =
       gst_pad_peer_query_caps (GST_VIDEO_DECODER_SRC_PAD (self), templ_caps);
   gst_caps_unref (templ_caps);
@@ -1941,6 +1933,8 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
       self->input_state);
 
   comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map);
+  GST_DEBUG_OBJECT (self, "comp supported caps: %" GST_PTR_FORMAT,
+      comp_supported_caps);
 
   if (!gst_caps_is_empty (comp_supported_caps)) {
     GstCaps *tmp;
@@ -1962,12 +1956,16 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   intersection = gst_caps_truncate (intersection);
   intersection = gst_caps_fixate (intersection);
 
+  GST_DEBUG_OBJECT (self, "intersection caps: %" GST_PTR_FORMAT,
+      intersection);
+
   s = gst_caps_get_structure (intersection, 0);
   format_str = gst_structure_get_string (s, "format");
+
   if (!format_str ||
-      (format =
-          gst_video_format_from_string (format_str)) ==
-      GST_VIDEO_FORMAT_UNKNOWN) {
+    (format =
+        gst_video_format_from_string (format_str)) ==
+    GST_VIDEO_FORMAT_UNKNOWN) {
     GST_ERROR_OBJECT (self, "Invalid caps: %" GST_PTR_FORMAT, intersection);
     gst_caps_unref (intersection);
     g_list_free_full (negotiation_map,
@@ -1985,16 +1983,16 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
       param.eColorFormat = m->type;
       break;
     }
+    param.nIndex++;
   }
 
-  GST_DEBUG_OBJECT (self, "Negotiating color format %s (%d)", format_str,
+  GST_DEBUG_OBJECT (self, "Negotiating color format %s (0x%08x)", format_str,
       param.eColorFormat);
 
   /* We must find something here */
   g_assert (l != NULL);
   g_list_free_full (negotiation_map,
       (GDestroyNotify) gst_omx_video_negotiation_map_free);
-#endif
 
   err =
       gst_omx_component_set_parameter (self->dec,
@@ -2002,8 +2000,8 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   if (err != OMX_ErrorNone) {
     GST_ERROR_OBJECT (self, "Failed to set video port format: %s (0x%08x)",
         gst_omx_error_to_string (err), err);
-  }
-  else {
+  } else {
+
   err = gst_omx_component_get_parameter (self->dec, OMX_IndexParamVideoPortFormat,
       &param);
   if (err != OMX_ErrorNone) {

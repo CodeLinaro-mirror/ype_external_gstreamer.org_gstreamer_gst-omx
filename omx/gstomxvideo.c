@@ -84,6 +84,9 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
     case OMX_COLOR_Format16bitBGR565:
       format = GST_VIDEO_FORMAT_BGR16;
       break;
+    case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
+      format = GST_VIDEO_FORMAT_NV12_UBWC;
+      break;
     default:
       format = GST_VIDEO_FORMAT_UNKNOWN;
       break;
@@ -134,9 +137,9 @@ gst_omx_video_get_supported_colorformats (GstOMXPort * port,
         m->type = param.eColorFormat;
         negotiation_map = g_list_append (negotiation_map, m);
         GST_DEBUG_OBJECT (comp->parent,
-            "Component supports %s (%d) at index %u",
+            "Component supports %s (%d) at index %u format = %d",
             gst_video_format_to_string (f), param.eColorFormat,
-            (guint) param.nIndex);
+            (guint) param.nIndex, f);
       } else {
         GST_DEBUG_OBJECT (comp->parent,
             "Component supports unsupported color format %d at index %u",
