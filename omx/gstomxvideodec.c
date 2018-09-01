@@ -2028,6 +2028,7 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   gboolean is_format_change = FALSE;
   gboolean needs_disable = FALSE;
   OMX_PARAM_PORTDEFINITIONTYPE port_def;
+  OMX_U32 framerate_q16 = gst_omx_video_calculate_framerate_q16 (info);
 
   self = GST_OMX_VIDEO_DEC (decoder);
   klass = GST_OMX_VIDEO_DEC_GET_CLASS (decoder);
@@ -2043,8 +2044,8 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   is_format_change |= port_def.format.video.nFrameHeight != info->height;
   is_format_change |= (port_def.format.video.xFramerate == 0
       && info->fps_n != 0)
-      || (port_def.format.video.xFramerate !=
-      (info->fps_n << 16) / (info->fps_d));
+      || !gst_omx_video_is_equal_framerate_q16 (port_def.format.
+      video.xFramerate, framerate_q16);
   is_format_change |= (self->codec_data != state->codec_data);
   if (klass->is_format_change)
     is_format_change |=
@@ -2163,7 +2164,7 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   if (info->fps_n == 0)
     port_def.format.video.xFramerate = 0;
   else
-    port_def.format.video.xFramerate = (info->fps_n << 16) / (info->fps_d);
+    port_def.format.video.xFramerate = framerate_q16;
 
   GST_DEBUG_OBJECT (self, "Setting inport port definition");
 

@@ -55,6 +55,10 @@ gst_omx_video_negotiation_map_free (GstOMXVideoNegotiationMap * m);
 GstVideoCodecFrame *
 gst_omx_video_find_nearest_frame (GstOMXBuffer * buf, GList * frames);
 
+OMX_U32 gst_omx_video_calculate_framerate_q16 (GstVideoInfo * info);
+
+gboolean gst_omx_video_is_equal_framerate_q16 (OMX_U32 q16_a, OMX_U32 q16_b);
+
 G_END_DECLS
 
 #endif /* __GST_OMX_VIDEO_H__ */
