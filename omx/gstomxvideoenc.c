@@ -1126,6 +1126,12 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       case GST_VIDEO_FORMAT_NV12:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
         break;
+      case GST_VIDEO_FORMAT_NV12_UBWC:
+        port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
+        break;
+      case GST_VIDEO_FORMAT_RGBA_UBWC:
+        port_def.format.video.eColorFormat = QOMX_COLOR_Format32bitRGBA8888Compressed;
+        break;
       case GST_VIDEO_FORMAT_RGBA:
         port_def.format.video.eColorFormat = QOMX_COLOR_Format32bitRGBA8888;
         break;
@@ -1515,7 +1521,18 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       outbuf->omx_buf->nFilledLen =
          VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
       gst_video_frame_unmap (&frame);
-      ret = TRUE;      
+      ret = TRUE;
+      break;
+    }
+    case GST_VIDEO_FORMAT_RGBA_UBWC:
+    case GST_VIDEO_FORMAT_NV12_UBWC:
+    {
+      outbuf->omx_buf->nFilledLen = gst_buffer_get_size (inbuf);
+
+      gst_buffer_extract (inbuf, 0,
+          outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset,
+          outbuf->omx_buf->nFilledLen);
+      ret = TRUE;
       break;
     }
     case GST_VIDEO_FORMAT_RGBA:{
