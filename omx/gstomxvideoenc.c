@@ -1185,6 +1185,16 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
           (VENUS_RGB_STRIDE(COLOR_FMT_RGBA8888, port_def.format.video.nFrameWidth)
           * VENUS_RGB_SCANLINES(COLOR_FMT_RGBA8888, port_def.format.video.nFrameHeight) * 4) ;
       break;
+    case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_NV12_UBWC,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+      break;
+    case QOMX_COLOR_Format32bitRGBA8888Compressed:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_RGBA8888_UBWC,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+      break;
     default:
       g_assert_not_reached ();
   }
