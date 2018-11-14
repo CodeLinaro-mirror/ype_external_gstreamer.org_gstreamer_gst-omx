@@ -56,6 +56,8 @@
 #include <gst/ionbuf/gstionbuf_meta.h>
 #endif
 
+#include <media/msm_media_info.h>
+
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_dec_debug_category
 
@@ -118,6 +120,8 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
   if (pOutBuf && pOutBuf->self) {
     if (gst_omx_component_get_state (pOutBuf->self->dec, 0) > OMX_StateIdle)
     {
+      GST_LOG_OBJECT (pOutBuf->self, "release pBuffer %p (omxdecbuf %p)",
+          pOutBuf->pBuffer, pOutBuf);
       gst_omx_port_release_buffer (pOutBuf->self->dec_out_port,pOutBuf->pBuffer);
     }
     g_object_unref (pOutBuf->self);
@@ -130,14 +134,39 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 {
   OMX_DECODER_OUT_BUFFER *pOutBuf;
   GstBuffer *out_buf;
+  GstVideoCodecState *state;
+  GstVideoInfo *vinfo;
 
   if (pBuffer == NULL)
     return NULL;
 
   pOutBuf = g_slice_new (OMX_DECODER_OUT_BUFFER);
-  out_buf = gst_buffer_new ();
-  if (out_buf) {
+  /* The memory align is as default for we use the system allocator
+   * as the allocator for the memory for simplicity, Otherwise we
+   * need a h/w related allocator and wrap the memory allocated
+   * from it as gstmemory.
+   * For NV12_UBWC, since it cannot be parsed by s/w, so ensure
+   * the size is same as maxsize for we won't set videometa
+   * for it later.
+   */
+  state =
+    gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
+  vinfo = &state->info;
 
+  if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
+    out_buf = gst_buffer_new_wrapped_full (0,
+                (gpointer) pBuffer->omx_buf->pBuffer,
+                pBuffer->omx_buf->nAllocLen, 0,
+                pBuffer->omx_buf->nAllocLen, NULL, NULL);
+  else
+    out_buf = gst_buffer_new_wrapped_full (0,
+                (gpointer) pBuffer->omx_buf->pBuffer,
+                pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
+                pBuffer->omx_buf->nFilledLen, NULL, NULL);
+
+  if (out_buf) {
+    gsize offsets[GST_VIDEO_MAX_PLANES];
+    gint strides[GST_VIDEO_MAX_PLANES];
     OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
     GstIonBufFdMeta *meta;
     pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
@@ -146,7 +175,7 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 
     if (!pPMEMInfo) {
       GST_ERROR_OBJECT (dec, "Read of ionBufInfo from port buffer failed.");
-      return NULL;
+      goto create_fail;
     }
     /* MSM:8996- Update the "ion_buf_size" field using the "nFilledLen".
      * Ideally its expected to get updated from the underlying decoder.
@@ -163,9 +192,11 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 #endif
     if (!meta) {
       GST_ERROR_OBJECT (dec, "Addition of ionBufInfo metadata to decoder output buffer failed.\n");
-      return NULL;
+      goto create_fail;
    }
 
+    GST_LOG_OBJECT (dec, "created new gstbuf %p (omxdecbuf: %p, pBuffer: %p)",
+        out_buf, pOutBuf, pBuffer);
     pOutBuf->self = g_object_ref (dec);
     pOutBuf->pBuffer = pBuffer;
     gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (out_buf),
@@ -184,12 +215,34 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
       "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
       GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
 
+    /* only add videometa on the buffer for NV12 for later map */
+    if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
+      strides[0] = strides[1] =
+          VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
+      offsets[0] = 0;
+      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
+          GST_VIDEO_INFO_HEIGHT (vinfo));
+
+      gst_buffer_add_video_meta_full (out_buf, GST_VIDEO_FRAME_FLAG_NONE,
+          GST_VIDEO_INFO_FORMAT (vinfo), GST_VIDEO_INFO_WIDTH (vinfo),
+          GST_VIDEO_INFO_HEIGHT (vinfo), GST_VIDEO_INFO_N_PLANES (vinfo),
+          offsets, strides);
+    }
   }
   else {
     g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
     g_assert(0);
   }
+
+done:
+  gst_video_codec_state_unref (state);
   return out_buf;
+
+create_fail:
+  g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
+  gst_buffer_unref (out_buf);
+  out_buf = NULL;
+  goto done;
 }
 
 #endif

@@ -355,7 +355,7 @@ gst_omx_component_handle_messages (GstOMXComponent * comp)
           g_queue_get_length (&port->pending_buffers);
         port->rect_changed = TRUE;
         GST_DEBUG_OBJECT (comp->parent, "%s pending rect change buffers %u",
-            port->pending_bufs_before_rect_change);
+            comp->name, port->pending_bufs_before_rect_change);
         break;
       }
       case GST_OMX_MESSAGE_BUFFER_FLAG:{
@@ -1374,7 +1374,7 @@ retry:
       port->rect_changed == TRUE) {
     if (port->pending_bufs_before_rect_change > 0) {
       GST_DEBUG_OBJECT (comp->parent, "%s output port %u has rect change"
-          "pending buffer", comp->parent);
+          "pending buffer", comp->name, port->index);
       _buf = g_queue_pop_head (&port->pending_buffers);
 
       port->pending_bufs_before_rect_change--;
