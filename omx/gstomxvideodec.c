@@ -151,9 +151,10 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
    */
   state =
     gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
-  vinfo = &state->info;
+  if (state)
+    vinfo = &state->info;
 
-  if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
+  if (vinfo && GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
     out_buf = gst_buffer_new_wrapped_full (0,
                 (gpointer) pBuffer->omx_buf->pBuffer,
                 pBuffer->omx_buf->nAllocLen, 0,
