@@ -135,7 +135,7 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   OMX_DECODER_OUT_BUFFER *pOutBuf;
   GstBuffer *out_buf;
   GstVideoCodecState *state;
-  GstVideoInfo *vinfo;
+  GstVideoInfo *vinfo = NULL;
 
   if (pBuffer == NULL)
     return NULL;
@@ -217,7 +217,7 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
       GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
 
     /* only add videometa on the buffer for NV12 for later map */
-    if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
+    if (vinfo && GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
       strides[0] = strides[1] =
           VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
       offsets[0] = 0;
