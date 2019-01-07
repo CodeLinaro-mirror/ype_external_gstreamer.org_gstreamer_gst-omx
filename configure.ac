@@ -264,6 +264,19 @@ AC_CHECK_MEMBER([PrependSPSPPSToIDRFramesParams.bEnable],
   ], [[$QCOM_EXT_HEADERS]])
 AM_CONDITIONAL(NO_DEF_SPSPPSPAR, test "x$NO_DEF_SPSPPSPAR" = "xyes")
 
+
+AC_ARG_ENABLE([target-sa8155],
+        AC_HELP_STRING([--enable-target-sa8155],
+                [Enable conditional compile for target sa8155 [default=no]]),
+        [target_sa8155="${enableval}"])
+
+
+AM_CONDITIONAL(TARGET_SA8155, [test "x$target_sa8155" = "xyes"])
+if test "x$target_sa8155" = "xyes"; then
+AC_DEFINE(_TARGET_SA8155_, 1, [SA8155 platform support])
+fi
+
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,
