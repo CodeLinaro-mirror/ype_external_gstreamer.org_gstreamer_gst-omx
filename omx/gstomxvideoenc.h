@@ -89,6 +89,8 @@ struct _GstOMXVideoEnc
   guint32 init_quant_i_frames;
   guint32 init_quant_p_frames;
   guint32 init_quant_b_frames;
+  guint32 rotation;
+  guint32 mirror;
 
   GstFlowReturn downstream_flow_ret;
 };

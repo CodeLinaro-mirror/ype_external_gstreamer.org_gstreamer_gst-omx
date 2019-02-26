@@ -64,6 +64,26 @@ gst_omx_video_enc_control_rate_get_type (void)
   return qtype;
 }
 
+#define GST_TYPE_OMX_VIDEO_ENC_MIRROR (gst_omx_video_enc_mirror_get_type ())
+static GType
+gst_omx_video_enc_mirror_get_type (void)
+{
+  static GType qtype = 0;
+
+  if (qtype == 0) {
+    static const GEnumValue values[] = {
+      {OMX_MirrorNone, "None", "none"},
+      {OMX_MirrorVertical, "Vertical", "vertical"},
+      {OMX_MirrorHorizontal, "Horizontal", "horizontal"},
+      {OMX_MirrorBoth, "Both", "both"},
+      {0, NULL, NULL}
+    };
+
+    qtype = g_enum_register_static ("GstOMXVideoEncMirror", values);
+  }
+  return qtype;
+}
+
 /* prototypes */
 static void gst_omx_video_enc_finalize (GObject * object);
 static void gst_omx_video_enc_set_property (GObject * object, guint prop_id,
@@ -107,7 +127,9 @@ enum
   PROP_QUANT_B_FRAMES,
   PROP_INIT_QUANT_I_FRAMES,
   PROP_INIT_QUANT_P_FRAMES,
-  PROP_INIT_QUANT_B_FRAMES
+  PROP_INIT_QUANT_B_FRAMES,
+  PROP_ROTATION,
+  PROP_MIRROR,
 };
 
 /* FIXME: Better defaults */
@@ -119,6 +141,8 @@ enum
 #define GST_OMX_VIDEO_ENC_INIT_QUANT_I_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_INIT_QUANT_P_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_INIT_QUANT_B_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_ROTATION_DEFAULT (0)
+#define GST_OMX_VIDEO_ENC_MIRROR_DEFAULT (0)
 
 /* class initialization */
 
@@ -198,6 +222,21 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class, PROP_ROTATION,
+      g_param_spec_uint ("rotation", "Rotate the input frame",
+          "rotate (0=no rotation)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_ROTATION_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MIRROR,
+      g_param_spec_enum ("mirror", "mirror the input frame",
+          "mirror (0=donot mirror)",
+          GST_TYPE_OMX_VIDEO_ENC_MIRROR,
+          GST_OMX_VIDEO_ENC_MIRROR_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
 
@@ -235,6 +274,8 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->init_quant_i_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_I_FRAMES_DEFAULT;
   self->init_quant_p_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_P_FRAMES_DEFAULT;
   self->init_quant_b_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_B_FRAMES_DEFAULT;
+  self->rotation = GST_OMX_VIDEO_ENC_ROTATION_DEFAULT;
+  self->mirror = GST_OMX_VIDEO_ENC_MIRROR_DEFAULT;
 
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
@@ -428,6 +469,42 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
             gst_omx_error_to_string (err), err);
       }
     }
+
+    if (self->rotation) {
+      OMX_CONFIG_ROTATIONTYPE framerotate;
+      GST_OMX_INIT_STRUCT (&framerotate);
+      if (self->enc) {
+        OMX_ERRORTYPE err;
+        framerotate.nPortIndex = self->enc_out_port->index;
+        framerotate.nRotation = (OMX_S32)self->rotation;
+        err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonRotate, (OMX_PTR)&framerotate);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set rotation parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        } else {
+          GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
+        }
+      }
+    }
+
+    if (self->mirror) {
+      OMX_CONFIG_MIRRORTYPE framemirror;
+      GST_OMX_INIT_STRUCT (&framemirror);
+      if (self->enc) {
+        OMX_ERRORTYPE err;
+        framemirror.nPortIndex = self->enc_out_port->index;
+        framemirror.eMirror = (OMX_MIRRORTYPE)self->mirror;
+        err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonMirror, (OMX_PTR)&framemirror);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set mirror parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        } else {
+          GST_INFO_OBJECT(self, "set mirror:%d", self->mirror);
+        }
+      }
+    }
   }
 
   return TRUE;
@@ -532,6 +609,14 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
     case PROP_INIT_QUANT_B_FRAMES:
       self->init_quant_b_frames = g_value_get_uint (value);
       break;
+    case PROP_ROTATION:
+      self->rotation = g_value_get_uint (value);
+      GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
+      break;
+    case PROP_MIRROR:
+      self->mirror = g_value_get_enum (value);
+      GST_INFO_OBJECT(self, "set mirror:%d", self->mirror);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -568,6 +653,12 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       break;
     case PROP_INIT_QUANT_B_FRAMES:
       g_value_set_uint (value, self->init_quant_b_frames);
+      break;
+    case PROP_ROTATION:
+      g_value_set_uint (value, self->rotation);
+      break;
+    case PROP_MIRROR:
+      g_value_set_enum (value, self->mirror);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
