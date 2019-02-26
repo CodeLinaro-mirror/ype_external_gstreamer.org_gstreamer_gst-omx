@@ -112,6 +112,8 @@ struct _GstOMXVideoEnc
   gint default_roi_quality;
 #endif
 
+  guint32 rotation;
+  guint32 mirror;
   guint32 default_target_bitrate;
 
   GstFlowReturn downstream_flow_ret;
