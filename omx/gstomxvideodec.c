@@ -776,8 +776,7 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
         (allocator ? allocator->mem_type : "(null)"));
   } else {
     gst_caps_replace (&caps, NULL);
-    /* set min buffer count to 4 for compatible with sw decoder on sa8155*/
-    min = max = port->port_def.nBufferCountMin > 3 ? port->port_def.nBufferCountMin : 4;
+    min = max = port->port_def.nBufferCountMin;
     GST_DEBUG_OBJECT (self, "No pool available, not negotiated yet");
   }
 
