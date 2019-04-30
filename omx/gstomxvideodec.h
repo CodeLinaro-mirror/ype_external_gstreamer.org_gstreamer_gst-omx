@@ -103,6 +103,7 @@ struct _GstOMXVideoDec
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
   GQuark omx_outbuf_quark;
 #endif
+  GList *outstanding_bufs;
 };
 
 struct _GstOMXVideoDecClass
