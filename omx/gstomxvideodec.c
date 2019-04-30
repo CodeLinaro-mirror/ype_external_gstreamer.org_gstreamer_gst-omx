@@ -61,6 +61,17 @@
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_dec_debug_category
 
+#include <unistd.h>
+#include <sys/mman.h>
+typedef struct _GstVaInfo {
+  gpointer data;
+  gsize size;
+  gint fd;
+} GstVaInfo;
+static GstBuffer * _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self,
+    OMX_PARAM_PORTDEFINITIONTYPE * port_def);
+static void _gbm_buffer_destroy (gpointer data);
+
 /* prototypes */
 static void gst_omx_video_dec_finalize (GObject * object);
 
@@ -118,12 +129,21 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
 {
 
   if (pOutBuf && pOutBuf->self && pOutBuf->self->dec) {
+    gboolean port_actived;
+    GstOMXPort * port;
+    port = pOutBuf->self->dec_out_port;
+
+    g_mutex_lock (&port->comp->lock);
+    port_actived =
+        !port->flushing && !port->disabled_pending && port->port_def.bEnabled;
+    g_mutex_unlock (&port->comp->lock);
+
     /* better to have a valid timeout, otherwise get_state will
      * immediately return false when there is no msgs in the
      * msg queue, and causes the buffer won't be reused for not
      * in the pending buffer queue */
     if (gst_omx_component_get_state (pOutBuf->self->dec,
-          1 * GST_SECOND) > OMX_StateIdle) {
+          1 * GST_MSECOND) > OMX_StateIdle && port_actived) {
       GST_LOG_OBJECT (pOutBuf->self, "release pBuffer %p (omxdecbuf %p)",
           pOutBuf->pBuffer, pOutBuf);
       gst_omx_port_release_buffer (pOutBuf->self->dec_out_port,pOutBuf->pBuffer);
@@ -139,6 +159,7 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
         GST_WARNING_OBJECT (pOutBuf->self, "timeout to get state of component");
         g_queue_push_tail (&port1->pending_buffers,
             pOutBuf->pBuffer);
+        g_cond_broadcast (&port1->comp->messages_cond);
       }
     }
     g_object_unref (pOutBuf->self);
@@ -310,6 +331,7 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
 #endif
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
+  self->va_info_list = NULL;
 }
 
 static gboolean
@@ -501,6 +523,7 @@ gst_omx_video_dec_finalize (GObject * object)
 {
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (object);
 
+  g_list_free_full (self->va_info_list, _gbm_buffer_destroy);
   g_mutex_clear (&self->drain_lock);
   g_cond_clear (&self->drain_cond);
 
@@ -1644,6 +1667,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
     }
 
     flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), outbuf);
+    self->last_buffer = outbuf;
   } else if (buf->omx_buf->nFilledLen > 0 || buf->eglimage) {
     if (self->out_port_pool) {
       gint i, n;
@@ -1677,6 +1701,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
             outbuf);
 
       frame->output_buffer = outbuf;
+      self->last_buffer = outbuf;
 
       flow_ret =
           gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
@@ -1686,6 +1711,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
       if (buf->omx_buf) {
         frame->output_buffer = _omx_out_buffer_create (self, buf);
+        self->last_buffer = frame->output_buffer;
 
         buf = NULL;
 
@@ -1712,6 +1738,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         }
         flow_ret =
             gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
+        self->last_buffer = frame->output_buffer;
         frame = NULL;
       }
 #endif
@@ -2170,6 +2197,19 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
         return FALSE;
       if (gst_omx_port_set_enabled (out_port, FALSE) != OMX_ErrorNone)
         return FALSE;
+
+      {
+        GstFlowReturn flow_ret;
+        GstBuffer *buf = _get_gst_buffer_from_last_buffer (self, &port_def);
+        if (buf) {
+          GST_BUFFER_PTS (buf) = GST_CLOCK_TIME_NONE;
+          flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), buf);
+          if (GST_FLOW_OK != flow_ret)
+            GST_WARNING_OBJECT (self, "push buffer failed for %s",
+                gst_flow_get_name (flow_ret));
+        }
+      }
+
       if (gst_omx_port_wait_buffers_released (self->dec_in_port,
               5 * GST_SECOND) != OMX_ErrorNone)
         return FALSE;
@@ -2919,4 +2959,111 @@ gst_omx_video_dec_get_recttype (GstOMXVideoDec * self,
     GST_DEBUG_OBJECT (self,
         "got rectangles info: left %d, top %d, width %u, height %u",
         rect->nLeft, rect->nTop, rect->nWidth, rect->nHeight);
+}
+
+static GstBuffer *
+_get_gst_buffer_from_last_buffer (GstOMXVideoDec * self,
+    OMX_PARAM_PORTDEFINITIONTYPE * port_def)
+{
+  gpointer data;
+  guint width, height;
+  GstVideoFormat format;
+  GstIonBufFdMeta *meta, *dstmeta;
+  gsize offsets[GST_VIDEO_MAX_PLANES];
+  gint strides[GST_VIDEO_MAX_PLANES];
+  OMX_PARAM_PORTDEFINITIONTYPE out_port_def;
+  GstBuffer *src, *buf = NULL;
+  GstVaInfo *va_info = NULL;
+
+  g_return_val_if_fail (GST_IS_BUFFER (self->last_buffer), NULL);
+  src = gst_buffer_ref (self->last_buffer);
+
+  meta = gst_buffer_get_ionfd_meta (src);
+  data = mmap (NULL, meta->size,
+      PROT_READ | PROT_WRITE, MAP_SHARED, meta->fd, 0);
+  if (MAP_FAILED == data) {
+    GST_ERROR_OBJECT (self, "failed to map fd:%d size:%u for %s",
+        meta->fd, meta->size, g_strerror (errno));
+    goto map_fail;
+  }
+
+  width = port_def->format.video.nFrameWidth;
+  height = port_def->format.video.nFrameHeight;
+
+  va_info = g_malloc (sizeof (GstVaInfo));
+  if (!va_info) {
+    GST_ERROR_OBJECT (self, "failed to alloc va_info");
+    goto alloc_fail;
+  }
+  va_info->data = data;
+  va_info->size = meta->size;
+  va_info->fd = dup (meta->fd);
+  buf = gst_buffer_new_wrapped_full (0, data,
+                meta->size, 0,
+                meta->size, va_info, _gbm_buffer_destroy);
+  if (!buf) {
+    GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
+    goto creation_fail;
+  }
+
+  gst_omx_port_get_port_definition (self->dec_out_port, &out_port_def);
+  format =
+    gst_omx_video_get_format_from_omx (out_port_def.format.video.eColorFormat);
+  /* to ensure NV12 map correctly in case per the stride is specicial */
+  if (format == GST_VIDEO_FORMAT_NV12) {
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+    offsets[0] = 0;
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+
+    gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
+        GST_VIDEO_FORMAT_NV12, width, height, 2, offsets, strides);
+  }
+
+#ifdef USE_GBM
+  GST_DEBUG_OBJECT(self,
+      "to add ionbufmeta: size %u, offset %u and fd %d  meta_fd %d",
+      meta->size, 0, va_info->fd, meta->meta_fd);
+  dstmeta = gst_buffer_add_ionbuf_meta (buf, va_info->fd, 0, meta->size,
+                                     FALSE, meta->meta_fd, 0, 0, 0);
+#else
+  GST_DEBUG_OBJECT(self, "to add ionbufmeta: size %u, offset %u and fd %d",
+      meta->size, 0, va_info->fd);
+  dstmeta = gst_buffer_add_ionbuf_meta (buf, va_info->fd, 0, meta->size, FALSE);
+#endif
+  if (!dstmeta) {
+    GST_ERROR_OBJECT (self,
+        "Addition of ionBufInfo metadata to gstbuffer %p failed", buf);
+    goto invalid_meta;
+  }
+
+  self->va_info_list = g_list_append (self->va_info_list, va_info);
+  gst_buffer_unref (src);
+
+  return buf;
+
+invalid_meta:
+  /* the mapped memory/va_info will be handled when to free the memory */
+  gst_buffer_unref (buf);
+  goto map_fail;
+creation_fail:
+  close (va_info->fd);
+  g_free (va_info);
+alloc_fail:
+  munmap (data, meta->size);
+map_fail:
+  gst_buffer_unref (src);
+  return NULL;
+}
+
+static void
+_gbm_buffer_destroy (gpointer data)
+{
+  GstVaInfo *va_info;
+
+  g_return_if_fail (data);
+  va_info = (GstVaInfo *) data;
+
+  munmap (va_info->data, va_info->size);
+  close (va_info->fd);
+  g_free (va_info);
 }
