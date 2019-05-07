@@ -52,6 +52,12 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
      * format support */
       format = GST_VIDEO_FORMAT_NV12;
       break;
+#if _ENABLE_ENCODER_HEIC_
+    case QOMX_COLOR_FormatYUV420PackedSemiPlanar512m:
+    /* For SA8155: add new color format NV12_512 */
+      format = GST_VIDEO_FORMAT_NV12_512;
+      break;
+#endif
     case OMX_COLOR_FormatYUV422SemiPlanar:
       format = GST_VIDEO_FORMAT_NV16;
       break;

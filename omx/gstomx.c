@@ -44,6 +44,9 @@
 #include "gstomxh264enc.h"
 #include "gstomxh263enc.h"
 #include "gstomxh265enc.h"
+#ifdef ENABLE_ENCODER_HEIC
+#include "gstomxheicenc.h"
+#endif
 #include "gstomxaacdec.h"
 #include "gstomxmp3dec.h"
 #include "gstomxaacenc.h"
@@ -2314,6 +2317,9 @@ static const GGetTypeFunction types[] = {
   gst_omx_wmv_dec_get_type, gst_omx_mpeg4_video_enc_get_type,
   gst_omx_h264_enc_get_type, gst_omx_h263_enc_get_type,
   gst_omx_h265_enc_get_type,
+#ifdef ENABLE_ENCODER_HEIC
+  gst_omx_heic_enc_get_type,
+#endif
   gst_omx_aac_enc_get_type, gst_omx_mjpeg_dec_get_type,
   gst_omx_aac_dec_get_type, gst_omx_mp3_dec_get_type
 #ifdef HAVE_VP8

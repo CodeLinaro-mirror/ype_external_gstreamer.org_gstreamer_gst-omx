@@ -27,6 +27,11 @@ DIVX_H_FILES=gstomxdivxvideodec.h \
              gstomxdivx311videodec.h
 endif
 
+if ENABLE_ENCODER_HEIC
+HEIC_C_FILES=gstomxheicenc.c
+HEIC_H_FILES=gstomxheicenc.h
+endif
+
 libgstomx_la_SOURCES = \
 	gstomx.c \
 	gstomxbufferpool.c \
@@ -50,6 +55,7 @@ libgstomx_la_SOURCES = \
 	gstomxh264enc.c \
 	gstomxh263enc.c \
 	gstomxh265enc.c \
+	$(HEIC_C_FILES) \
 	gstomxaacdec.c \
 	gstomxmp3dec.c \
 	gstomxaacenc.c \
@@ -80,6 +86,7 @@ noinst_HEADERS = \
 	gstomxh264enc.h \
 	gstomxh263enc.h \
 	gstomxh265enc.h \
+	$(HEIC_H_FILES) \
 	gstomxaacdec.h \
 	gstomxmp3dec.h \
 	gstomxaacenc.h \

@@ -276,6 +276,16 @@ if test "x$target_sa8155" = "xyes"; then
 AC_DEFINE(_TARGET_SA8155_, 1, [SA8155 platform support])
 fi
 
+AC_ARG_ENABLE([enable_encoder_heic],
+        AC_HELP_STRING([--enable-encoder-heic],
+                [Enable conditional compile [default=no]]),
+        [enable_encoder_heic="${enableval}"])
+
+
+AM_CONDITIONAL(ENABLE_ENCODER_HEIC, [test "x$enable_encoder_heic" = "xyes"])
+if test "x$enable_encoder_heic" = "xyes"; then
+AC_DEFINE(_ENABLE_ENCODER_HEIC_, 1, [support encoder heic])
+fi
 
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
