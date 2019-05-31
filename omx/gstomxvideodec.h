@@ -86,8 +86,7 @@ struct _GstOMXVideoDec
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
   GQuark omx_outbuf_quark;
 #endif
-  GstBuffer *last_buffer;
-  GList *va_info_list;
+  GList *outstanding_bufs;
 };
 
 struct _GstOMXVideoDecClass
