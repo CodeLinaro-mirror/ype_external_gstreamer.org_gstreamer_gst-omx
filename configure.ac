@@ -184,6 +184,16 @@ PKG_CHECK_MODULES([X11], [x11], [
 ], [HAVE_X11=no])
 AM_CONDITIONAL(HAVE_X11, test "x$HAVE_X11" = "xyes")
 
+AC_ARG_ENABLE([target-vpu554],
+        AC_HELP_STRING([--enable-target-vpu554],
+                [Enable conditional compile for target VPU554 [default=no]]),
+        [target_vpu554="${enableval}"])
+
+AM_CONDITIONAL(TARGET_VPU554, [test "x$target_vpu554" = "xyes"])
+if test "x$target_vpu554" = "xyes"; then
+AC_DEFINE(_USE_TARGET_VPU554_, 1, [vpu554 related platform support])
+fi
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,
@@ -200,7 +210,7 @@ AC_ARG_ENABLE(Bsymbolic,
                LDFLAGS="${SAVED_LDFLAGS}" LIBS="${SAVED_LIBS}"])
 
 AC_ARG_WITH([omx-target],
-        AS_HELP_STRING([--with-omx-target],[Use this OpenMAX IL target (generic, bellagio, rpi, tizonia, zynqultrascaleplus)]),
+        AS_HELP_STRING([--with-omx-target],[Use this OpenMAX IL target (generic, bellagio, rpi, tizonia, zynqultrascaleplus, qti)]),
         [ac_cv_omx_target="$withval"], [ac_cv_omx_target="none"])
 
 ac_cv_omx_target_struct_packing="none"
@@ -223,8 +233,11 @@ case "${ac_cv_omx_target}" in
   tizonia)
     AC_DEFINE(USE_OMX_TARGET_TIZONIA, 1, [Use Tizonia OpenMAX IL target])
     ;;
+qti)
+    AC_DEFINE(USE_OMX_TARGET_QTI, 1, [Use QTI OpenMAX IL target])
+    ;;
   none|*)
-    AC_ERROR([invalid OpenMAX IL target, you must specify one of --with-omx-target={generic,rpi,bellagio,tizonia,zynqultrascaleplus}])
+    AC_ERROR([invalid OpenMAX IL target, you must specify one of --with-omx-target={generic,rpi,bellagio,tizonia,zynqultrascaleplus,qti}])
     ;;
 esac
 AM_CONDITIONAL(USE_OMX_TARGET_GENERIC, test "x$ac_cv_omx_target" = "xgeneric")
@@ -232,6 +245,7 @@ AM_CONDITIONAL(USE_OMX_TARGET_BELLAGIO, test "x$ac_cv_omx_target" = "xbellagio")
 AM_CONDITIONAL(USE_OMX_TARGET_TIZONIA, test "x$ac_cv_omx_target" = "xtizonia")
 AM_CONDITIONAL(USE_OMX_TARGET_RPI, test "x$ac_cv_omx_target" = "xrpi")
 AM_CONDITIONAL(USE_OMX_TARGET_ZYNQ_USCALE_PLUS, test "x$ac_cv_omx_target" = "xzynqultrascaleplus")
+AM_CONDITIONAL(USE_OMX_TARGET_QTI, test "x$ac_cv_omx_target" = "xqti")
 
 AC_ARG_WITH([omx-struct-packing],
         AS_HELP_STRING([--with-omx-struct-packing],[Force OpenMAX struct packing, (default is none)]),
@@ -299,6 +313,17 @@ if test "x$HAVE_VIDEO_EXT" = "xyes"; then
 "
 fi
 
+if [ test ${STAGING_INCDIR} ]; then
+saved_compiling=$cross_compiling
+cross_compiling=no
+  AC_CHECK_FILE(${STAGING_INCDIR}/gbm.h,
+    [AC_DEFINE(USE_GBM, [], [define USE_GBM macro])
+    ],[])
+cross_compiling=$saved_compiling
+else
+  AC_MSG_RESULT([without STAGING_INCDIR, may cause check result not credible])
+fi
+
 if test "x$HAVE_INDEX_EXT" = "xyes"; then
     AC_DEFINE(HAVE_INDEX_EXT, 1, [OpenMAX IL has OMX_IndexExt.h header])
 fi
@@ -344,6 +369,15 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingTheora],
     HAVE_THEORA=no
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_THEORA, test "x$HAVE_THEORA" = "xyes")
+
+AC_CHECK_DECLS([OMX_VIDEO_CodingVP9],
+  [
+    AC_DEFINE(HAVE_VP9, 1, [OpenMAX IL has VP9 support])
+    HAVE_VP9=yes
+  ], [
+    HAVE_VP9=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_VP9, test "x$HAVE_VP9" = "xyes")
 
 AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
   [
@@ -463,6 +497,7 @@ tools/Makefile
 config/Makefile
 config/bellagio/Makefile
 config/rpi/Makefile
+config/qti/Makefile
 config/tizonia/gstomx.conf
 config/tizonia/Makefile
 config/zynqultrascaleplus/Makefile
