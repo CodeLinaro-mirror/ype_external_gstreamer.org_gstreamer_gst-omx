@@ -54,7 +54,7 @@ gstomx = library('gstomx',
 #  link_args : noseh_link_args,
   include_directories : [configinc, omx_inc],
   dependencies : [gstvideo_dep, gstaudio_dep, gstbase_dep, gstcontroller_dep,
-                  libm, gmodule_dep, gstallocators_dep] + optional_deps,
+                  libm, gmodule_dep, gstallocators_dep, libgstionbuf] + optional_deps,
   install : true,
   install_dir : plugins_install_dir,
 )
