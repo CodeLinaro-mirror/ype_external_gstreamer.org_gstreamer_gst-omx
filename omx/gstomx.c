@@ -724,29 +724,36 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
     }
     case OMX_EventPortSettingsChanged:
     {
-      GstOMXMessage *msg = g_slice_new (GstOMXMessage);
-      OMX_U32 index;
+      /* MSM8996: When receiving the OMX port setting change event with index
+       * "OMX_IndexConfigCommonOutputCrop" lets not invoke the omx port
+       * reconfiguration as port disable is not required for msm omx.
+       * FIXME: Update the renderer configuration. */
+      if (nData2 != OMX_IndexConfigCommonOutputCrop)
+      {
+        GstOMXMessage *msg = g_slice_new (GstOMXMessage);
+        OMX_U32 index;
 
-      if (!(comp->hacks &
-              GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_NDATA_PARAMETER_SWAP)) {
-        index = nData1;
-      } else {
-        index = nData2;
+        if (!(comp->hacks &
+                GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_NDATA_PARAMETER_SWAP)) {
+          index = nData1;
+        } else {
+          index = nData2;
+        }
+
+
+        if (index == 0
+            && (comp->hacks &
+                GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_PORT_0_TO_1))
+          index = 1;
+
+
+        msg->type = GST_OMX_MESSAGE_PORT_SETTINGS_CHANGED;
+        msg->content.port_settings_changed.port = index;
+        GST_DEBUG_OBJECT (comp->parent, "%s settings changed (port index: %u)",
+            comp->name, (guint) msg->content.port_settings_changed.port);
+
+        gst_omx_component_send_message (comp, msg);
       }
-
-
-      if (index == 0
-          && (comp->hacks &
-              GST_OMX_HACK_EVENT_PORT_SETTINGS_CHANGED_PORT_0_TO_1))
-        index = 1;
-
-
-      msg->type = GST_OMX_MESSAGE_PORT_SETTINGS_CHANGED;
-      msg->content.port_settings_changed.port = index;
-      GST_DEBUG_OBJECT (comp->parent, "%s settings changed (port index: %u)",
-          comp->name, (guint) msg->content.port_settings_changed.port);
-
-      gst_omx_component_send_message (comp, msg);
       break;
     }
     case OMX_EventBufferFlag:{
@@ -2214,9 +2221,6 @@ retry:
 
       /* And now check everything again and maybe get a buffer */
       goto retry;
-    } else {
-      ret = GST_OMX_ACQUIRE_BUFFER_NO_AVAILABLE;
-      goto done;
     }
   }
 

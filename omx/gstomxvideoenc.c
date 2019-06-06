@@ -21,16 +21,20 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
-
+#include <stdio.h>
 #include <gst/gst.h>
 #include <gst/video/gstvideometa.h>
 #include <gst/allocators/gstdmabuf.h>
-
+#include <media/msm_media_info.h>
 #include <string.h>
 
 #include "gstomxbufferpool.h"
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
+#include "OMX_QCOMExtns.h"
+
+#define Log2(number, power)  { OMX_U32 temp = number; power = 0; while( (0 == (temp & 0x1)) &&  power < 16) { temp >>=0x1; power++; } }
+#define FractionToQ16(q,num,den) { OMX_U32 power; Log2(den,power); q = num << (16 - power); }
 
 #ifdef USE_OMX_TARGET_RPI
 #include <OMX_Broadcom.h>
@@ -2296,7 +2300,19 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
   if (gst_omx_port_update_port_definition (self->enc_in_port,
           &port_def) != OMX_ErrorNone)
     return FALSE;
+  /* update video width and height for omx core*/
+  {
+    OMX_PARAM_PORTDEFINITIONTYPE out_port_def;
+    gst_omx_port_get_port_definition (self->enc_out_port, &out_port_def);
 
+    out_port_def.format.video.nBitrate  = self->target_bitrate;
+    out_port_def.format.video.nFrameWidth = port_def.format.video.nFrameWidth;
+    out_port_def.format.video.nFrameHeight = port_def.format.video.nFrameHeight;
+    FractionToQ16(out_port_def.format.video.xFramerate,(int) (port_def.format.video.xFramerate * 2),2);
+    if (gst_omx_port_update_port_definition (self->enc_out_port,
+    &out_port_def) != OMX_ErrorNone)
+      return FALSE;
+    }
 #ifdef USE_OMX_TARGET_RPI
   /* aspect ratio */
   {
@@ -2620,7 +2636,52 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       ret = TRUE;
       break;
     }
-    case GST_VIDEO_FORMAT_NV12:
+    case GST_VIDEO_FORMAT_NV12:{
+      gint i, height, width;
+      guint8 *src, *dest;
+      gint src_stride;
+      gint lstride,lscanl, cstride;
+      outbuf->omx_buf->nFilledLen = 0;
+
+      if (!gst_video_frame_map (&frame, info, inbuf, GST_MAP_READ)) {
+        GST_ERROR_OBJECT (self, "Invalid input buffer size");
+        ret = FALSE;
+        break;
+      }
+      /* MSM8996: apply with the required MSM NV12 format */
+      src = GST_VIDEO_FRAME_COMP_DATA (&frame, 0);
+      width =  GST_VIDEO_FRAME_COMP_WIDTH (&frame, 0);
+      height =  GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0);
+      src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 0);
+      lstride = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+      lscanl = VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+      cstride = VENUS_UV_STRIDE(COLOR_FMT_NV12, width);
+      dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset;
+      for (i = 0; i < height; i++) {
+         memcpy (dest, src, width);
+         src += src_stride;
+         dest += lstride;
+      }
+      GST_DEBUG_OBJECT (self,
+          "Copy NV12 with width,height,src_stride,lstride,lscanl,cstride =  %d %d %d %d %d %d",
+           width,height,src_stride,lstride,lscanl,cstride);
+      src = GST_VIDEO_FRAME_COMP_DATA (&frame, 1);
+      height = GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 1);
+      src_stride = GST_VIDEO_FRAME_COMP_STRIDE (&frame, 1);
+      dest = outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset
+         + lstride * lscanl ;
+      for (i = 0; i < height; i++) {
+          memcpy (dest, src, width);
+          src += src_stride;
+          dest += cstride;
+      }
+
+      outbuf->omx_buf->nFilledLen =
+         VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
+      gst_video_frame_unmap (&frame);
+      ret = TRUE;
+      break;
+    }
     case GST_VIDEO_FORMAT_NV16:
     case GST_VIDEO_FORMAT_NV12_10LE32:
     case GST_VIDEO_FORMAT_NV16_10LE32:

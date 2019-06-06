@@ -95,7 +95,7 @@
 #endif
 
 G_BEGIN_DECLS
-
+#define _OMX_ZERO_MEMCOPY_RENDERING_
 #if 0 /* Original Code is commented */
 #define GST_OMX_INIT_STRUCT(st) G_STMT_START { \
   memset ((st), 0, sizeof (*(st))); \
@@ -105,7 +105,6 @@ G_BEGIN_DECLS
   (st)->nVersion.s.nRevision = OMX_VERSION_REVISION; \
   (st)->nVersion.s.nStep = OMX_VERSION_STEP; \
 } G_STMT_END
-
 #else
 /* Support for MSM 8996:
  * Version updated to 0x00000101 as required by MSM-OMX;
@@ -144,9 +143,9 @@ G_BEGIN_DECLS
  * that there is no call to gst_omx_component_set_state(StateInvalid) so this
  * also shows that StateInvalid is used as a helper in gst-omx.
  */
-#if OMX_VERSION_MINOR == 2
-#define OMX_StateInvalid OMX_StateReserved_0x00000000
-#endif
+//#if OMX_VERSION_MINOR == 2
+//#define OMX_StateInvalid OMX_StateReserved_0x00000000
+//#endif
 
 /* Different hacks that are required to work around
  * bugs in different OpenMAX implementations
