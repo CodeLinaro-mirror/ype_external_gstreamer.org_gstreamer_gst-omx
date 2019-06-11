@@ -25,6 +25,7 @@
 #include <gst/gst.h>
 #include <gst/video/gstvideometa.h>
 #include <string.h>
+#include <stdlib.h>
 #include <media/msm_media_info.h>
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
@@ -116,6 +117,7 @@ static GstFlowReturn gst_omx_video_enc_drain (GstOMXVideoEnc * self,
 
 static GstFlowReturn gst_omx_video_enc_handle_output_frame (GstOMXVideoEnc *
     self, GstOMXPort * port, GstOMXBuffer * buf, GstVideoCodecFrame * frame);
+static GList* parse_key_frame_idx(gchar *key_frame_idx);
 
 enum
 {
@@ -136,6 +138,7 @@ enum
   PROP_MAX_QUANT_B_FRAMES,
   PROP_ROTATION,
   PROP_MIRROR,
+  PROP_KEY_FRAME_AT_IDX,
 };
 
 /* FIXME: Better defaults */
@@ -291,6 +294,12 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class, PROP_KEY_FRAME_AT_IDX,
+      g_param_spec_string ("key-frame-at-idx", "Key Frame at index",
+          "Key Frame at index, e.g. 12_15_20", NULL,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_PLAYING));
+
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
 
@@ -320,6 +329,7 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
 static void
 gst_omx_video_enc_init (GstOMXVideoEnc * self)
 {
+  g_mutex_init (&self->property_lock);
   self->control_rate = GST_OMX_VIDEO_ENC_CONTROL_RATE_DEFAULT;
   self->target_bitrate = GST_OMX_VIDEO_ENC_TARGET_BITRATE_DEFAULT;
   self->quant_i_frames = GST_OMX_VIDEO_ENC_QUANT_I_FRAMES_DEFAULT;
@@ -336,6 +346,8 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->max_quant_b_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT;
   self->rotation = GST_OMX_VIDEO_ENC_ROTATION_DEFAULT;
   self->mirror = GST_OMX_VIDEO_ENC_MIRROR_DEFAULT;
+  self->key_frame_at_idx = NULL;
+  self->key_frame_idx_list = NULL;
 
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
@@ -657,6 +669,14 @@ gst_omx_video_enc_finalize (GObject * object)
 
   g_mutex_clear (&self->drain_lock);
   g_cond_clear (&self->drain_cond);
+  g_mutex_lock (&self->property_lock);
+  if (self->key_frame_idx_list)
+  {
+    g_list_free_full (self->key_frame_idx_list, g_free);
+  }
+  g_free (self->key_frame_at_idx);
+  g_mutex_unlock (&self->property_lock);
+  g_mutex_clear (&self->property_lock);
 
   G_OBJECT_CLASS (gst_omx_video_enc_parent_class)->finalize (object);
 }
@@ -733,6 +753,18 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       self->mirror = g_value_get_enum (value);
       GST_INFO_OBJECT(self, "set mirror:%d", self->mirror);
       break;
+    case PROP_KEY_FRAME_AT_IDX:
+      g_mutex_lock (&self->property_lock);
+      g_free (self->key_frame_at_idx);
+      // Free the previous list if set the property again
+      if (self->key_frame_idx_list)
+      {
+        g_list_free_full (self->key_frame_idx_list, g_free);
+      }
+      self->key_frame_at_idx = g_value_dup_string (value);
+      self->key_frame_idx_list = parse_key_frame_idx(self->key_frame_at_idx);
+      g_mutex_unlock (&self->property_lock);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -793,6 +825,11 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       break;
     case PROP_MIRROR:
       g_value_set_enum (value, self->mirror);
+      break;
+    case PROP_KEY_FRAME_AT_IDX:
+      g_mutex_lock (&self->property_lock);
+      g_value_set_string (value, self->key_frame_at_idx);
+      g_mutex_unlock (&self->property_lock);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -1837,6 +1874,8 @@ gst_omx_video_enc_handle_frame (GstVideoEncoder * encoder,
   GstOMXPort *port;
   GstOMXBuffer *buf;
   OMX_ERRORTYPE err;
+  gboolean force_key_frame = FALSE;
+  GList *cur;
 
   self = GST_OMX_VIDEO_ENC (encoder);
 
@@ -1941,14 +1980,30 @@ gst_omx_video_enc_handle_frame (GstVideoEncoder * encoder,
     /* Now handle the frame */
     GST_DEBUG_OBJECT (self, "Handling frame");
 
-    if (GST_VIDEO_CODEC_FRAME_IS_FORCE_KEYFRAME (frame)) {
+    g_mutex_lock (&self->property_lock);
+    if (self->key_frame_idx_list) {
+      cur = g_list_first (self->key_frame_idx_list);
+      if (cur) {
+        gint *val = (gint*) cur->data;
+        if (*val == frame->system_frame_number) {
+          GST_DEBUG("list head val:%d", *val);
+          self->key_frame_idx_list = g_list_remove_link (self->key_frame_idx_list, cur);
+          g_free (val);
+          g_list_free (cur);
+          force_key_frame = TRUE;
+        }
+      }
+    }
+    g_mutex_unlock (&self->property_lock);
+
+    if (GST_VIDEO_CODEC_FRAME_IS_FORCE_KEYFRAME (frame) || force_key_frame) {
       OMX_CONFIG_INTRAREFRESHVOPTYPE config;
 
       GST_OMX_INIT_STRUCT (&config);
-      config.nPortIndex = port->index;
+      config.nPortIndex = self->enc_out_port->index;
       config.IntraRefreshVOP = OMX_TRUE;
 
-      GST_DEBUG_OBJECT (self, "Forcing a keyframe");
+      GST_DEBUG_OBJECT (self, "Forcing frame number:%u as a keyframe", frame->system_frame_number);
       err =
           gst_omx_component_set_config (self->enc,
           OMX_IndexConfigVideoIntraVOPRefresh, &config);
@@ -2173,3 +2228,49 @@ gst_omx_video_enc_getcaps (GstVideoEncoder * encoder, GstCaps * filter)
   }
 }
 
+static GList*
+parse_key_frame_idx(gchar *key_frame_idx)
+{
+  GList *key_frame_idx_list = NULL;
+  gint val = 0;
+  gint *p_val = NULL;
+  gint index = 0;
+
+  val = atoi (key_frame_idx + index);
+  p_val = g_new (gint, 1);
+  if (p_val)
+    *p_val = val;
+  if (*p_val < 0) {
+    g_free (p_val);
+    GST_ERROR("ERROR: Negative key frame index!!");
+    return NULL;
+  }
+  key_frame_idx_list = g_list_append (key_frame_idx_list, p_val);
+  index++;
+
+  while (key_frame_idx[index] != '\0') {
+    if (key_frame_idx[index-1] == '_' && key_frame_idx[index] != '_') {
+      val = atoi (key_frame_idx + index);
+      if (val) {
+        p_val = g_new (gint, 1);
+        if (p_val)
+          *p_val = val;
+        if (*p_val < 0) {
+          g_free (p_val);
+          g_list_free_full (key_frame_idx_list , g_free);
+          GST_ERROR("Negative key frame index!!");
+          return NULL;
+        }
+        // g_list_append will allocate new element.
+        key_frame_idx_list = g_list_append (key_frame_idx_list, p_val);
+      } else {
+        g_list_free_full (key_frame_idx_list , g_free);
+        GST_ERROR("Error input key frame index, pls check\n");
+        return NULL;
+      }
+    }
+    index++;
+  }
+
+  return key_frame_idx_list;
+}

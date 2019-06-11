@@ -97,6 +97,10 @@ struct _GstOMXVideoEnc
   guint32 max_quant_b_frames;
   guint32 rotation;
   guint32 mirror;
+  gchar   *key_frame_at_idx;
+  GList   *key_frame_idx_list;
+  /* Locks those properties which may be changed at play time */
+  GMutex  property_lock;
 
   GstFlowReturn downstream_flow_ret;
 };
