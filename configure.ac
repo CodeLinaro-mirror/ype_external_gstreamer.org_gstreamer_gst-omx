@@ -263,16 +263,12 @@ AC_CHECK_MEMBER([PrependSPSPPSToIDRFramesParams.bEnable],
 AM_CONDITIONAL(NO_DEF_SPSPPSPAR, test "x$NO_DEF_SPSPPSPAR" = "xyes")
 
 
-AC_ARG_ENABLE([target-sa8155],
-        AC_HELP_STRING([--enable-target-sa8155],
-                [Enable conditional compile for target sa8155 [default=no]]),
-        [target_sa8155="${enableval}"])
+AC_ARG_ENABLE([target-vpu554],
+        AC_HELP_STRING([--enable-target-vpu554],
+                [Enable conditional compile for target VPU554 [default=no]]),
+        [target_vpu554="${enableval}"])
 
-
-AM_CONDITIONAL(TARGET_SA8155, [test "x$target_sa8155" = "xyes"])
-if test "x$target_sa8155" = "xyes"; then
-AC_DEFINE(_TARGET_SA8155_, 1, [SA8155 platform support])
-fi
+AM_CONDITIONAL(TARGET_VPU554, [test "x$target_vpu554" = "xyes"])
 
 AC_ARG_ENABLE([enable_encoder_heic],
         AC_HELP_STRING([--enable-encoder-heic],
