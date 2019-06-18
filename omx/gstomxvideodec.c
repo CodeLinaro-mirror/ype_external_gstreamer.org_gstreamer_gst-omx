@@ -185,9 +185,15 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   */
   pPMEMInfo->size = pBuffer->omx_buf->nFilledLen;
 
-  GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd);
+#ifdef USE_GBM
+    GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d  meta_fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd,pPMEMInfo->pmeta_fd);
 
-  meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE);
+    meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE, pPMEMInfo->pmeta_fd,0,0,0);
+#else
+    GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd);
+
+    meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE);
+#endif
 
   if (!meta) {
     GST_ERROR_OBJECT (dec, "Addition of ionBufInfo metadata to decoder output buffer failed.\n");
@@ -3456,7 +3462,7 @@ gst_omx_video_dec_decide_allocation (GstVideoDecoder * bdec, GstQuery * query)
 #endif /* defined (HAVE_GST_GL) */
 
   self->use_buffers = FALSE;
-
+#if 0
   /* Importing OMX buffers from downstream isn't supported.
    * That wouldn't bring us much as the dynamic buffer mode already
    * prevent copies between OMX components. */
@@ -3476,7 +3482,7 @@ gst_omx_video_dec_decide_allocation (GstVideoDecoder * bdec, GstQuery * query)
     if (pool)
       gst_object_unref (pool);
   }
-
+#endif
   if (!GST_VIDEO_DECODER_CLASS
       (gst_omx_video_dec_parent_class)->decide_allocation (bdec, query))
     return FALSE;

@@ -313,6 +313,20 @@ if test "x$HAVE_VIDEO_EXT" = "xyes"; then
 "
 fi
 
+saved_compiling=$cross_compiling
+cross_compiling=no
+AC_ARG_WITH([protocal-xml-path],
+      AS_HELP_STRING([--with-protocal-xml-path],[path of weston xml files]),
+  [protocol_xml_path="$withval"], [protocol_xml_path="none"])
+dnl Check for weston xml files
+if [ test x$protocol_xml_path != xno ]; then
+  AC_CHECK_FILE(${protocol_xml_path}/gbm-buffer-backend.xml,
+     [AC_DEFINE(USE_GBM, [], [define USE_GBM macro])],[])
+else
+  AC_MSG_RESULT([no gbm-buffer-backend.xml found])
+fi
+cross_compiling=$saved_compiling
+
 if test "x$HAVE_INDEX_EXT" = "xyes"; then
     AC_DEFINE(HAVE_INDEX_EXT, 1, [OpenMAX IL has OMX_IndexExt.h header])
 fi
