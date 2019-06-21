@@ -101,6 +101,8 @@ struct _GstOMXVideoEnc
   GList   *key_frame_idx_list;
   /* Locks those properties which may be changed at play time */
   GMutex  property_lock;
+  guint32 intra_refresh_mode;
+  guint32 intra_refresh_mbs;
 
   GstFlowReturn downstream_flow_ret;
 };

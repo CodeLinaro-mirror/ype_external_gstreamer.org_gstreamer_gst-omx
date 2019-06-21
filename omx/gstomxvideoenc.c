@@ -85,6 +85,24 @@ gst_omx_video_enc_mirror_get_type (void)
   return qtype;
 }
 
+#define GST_TYPE_OMX_VIDEO_ENC_INTRA_REFRESH_MODE (gst_omx_video_enc_intra_refresh_mode_get_type ())
+static GType
+gst_omx_video_enc_intra_refresh_mode_get_type (void)
+{
+  static GType qtype = 0;
+
+  if (qtype == 0) {
+    static const GEnumValue values[] = {
+      {OMX_VIDEO_IntraRefreshCyclic, "Cyclic", "cyclic"},
+      {0x7fffffff, "Component Default", "default"},
+      {0, NULL, NULL}
+    };
+
+    qtype = g_enum_register_static ("GstOMXVideoEncIntraRefreshMode", values);
+  }
+  return qtype;
+}
+
 /* prototypes */
 static void gst_omx_video_enc_finalize (GObject * object);
 static void gst_omx_video_enc_set_property (GObject * object, guint prop_id,
@@ -139,6 +157,8 @@ enum
   PROP_ROTATION,
   PROP_MIRROR,
   PROP_KEY_FRAME_AT_IDX,
+  PROP_INTRA_REFRESH_MODE,
+  PROP_INTRA_REFRESH_MBS,
 };
 
 /* FIXME: Better defaults */
@@ -158,6 +178,7 @@ enum
 #define GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_ROTATION_DEFAULT (0)
 #define GST_OMX_VIDEO_ENC_MIRROR_DEFAULT (0)
+#define GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT (0x7fffffff)
 
 /* class initialization */
 
@@ -300,6 +321,21 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_PLAYING));
 
+  g_object_class_install_property (gobject_class, PROP_INTRA_REFRESH_MODE,
+      g_param_spec_enum ("intra-refresh-mode", "Intra refresh mode",
+          "Intra refresh mode, only support cyclic mode on latest FW",
+          GST_TYPE_OMX_VIDEO_ENC_INTRA_REFRESH_MODE,
+          GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INTRA_REFRESH_MBS,
+      g_param_spec_uint ("intra-refresh-mbs", "Intra refresh mbs",
+          "Number of consecutive macroblocks to be coded as intra, the number will be 4-aligned",
+          0, G_MAXUINT, 0,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
 
@@ -348,6 +384,8 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->mirror = GST_OMX_VIDEO_ENC_MIRROR_DEFAULT;
   self->key_frame_at_idx = NULL;
   self->key_frame_idx_list = NULL;
+  self->intra_refresh_mode = GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT;
+  self->intra_refresh_mbs = 0;
 
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
@@ -578,6 +616,33 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
       }
     }
 
+    if (self->intra_refresh_mode != 0x7fffffff && self->intra_refresh_mbs != 0) {
+      OMX_VIDEO_PARAM_INTRAREFRESHTYPE intra_refresh;
+      GST_OMX_INIT_STRUCT (&intra_refresh);
+      err = gst_omx_component_get_parameter (self->enc, (OMX_INDEXTYPE)OMX_IndexParamVideoIntraRefresh, &intra_refresh);
+
+      if (err == OMX_ErrorNone) {
+        GST_INFO_OBJECT (self, "get intra refresh:%d mbs:%d", intra_refresh.eRefreshMode, intra_refresh.nCirMBs);
+
+        intra_refresh.nPortIndex = self->enc_out_port->index;
+        intra_refresh.eRefreshMode = (OMX_VIDEO_INTRAREFRESHTYPE)self->intra_refresh_mode;
+        intra_refresh.nCirMBs = self->intra_refresh_mbs;
+        err = gst_omx_component_set_parameter (self->enc, (OMX_INDEXTYPE)OMX_IndexParamVideoIntraRefresh, &intra_refresh);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set intra refresh parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+          return FALSE;
+        } else {
+          GST_INFO_OBJECT (self, "set intra refresh:%d mbs:%d", self->intra_refresh_mode, self->intra_refresh_mbs);
+        }
+      } else {
+          GST_ERROR_OBJECT (self,
+            "Failed to get intra refresh parameter: %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      }
+    }
+
     if (self->min_quant_i_frames != 0xffffffff || self->min_quant_p_frames != 0xffffffff || self->min_quant_b_frames != 0xffffffff ||
         self->max_quant_i_frames != 0xffffffff || self->max_quant_p_frames != 0xffffffff || self->max_quant_b_frames != 0xffffffff) {
       OMX_QCOM_VIDEO_PARAM_IPB_QPRANGETYPE QPRanges;
@@ -765,6 +830,12 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       self->key_frame_idx_list = parse_key_frame_idx(self->key_frame_at_idx);
       g_mutex_unlock (&self->property_lock);
       break;
+    case PROP_INTRA_REFRESH_MODE:
+      self->intra_refresh_mode = g_value_get_enum (value);
+      break;
+    case PROP_INTRA_REFRESH_MBS:
+      self->intra_refresh_mbs = g_value_get_uint (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -830,6 +901,12 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       g_mutex_lock (&self->property_lock);
       g_value_set_string (value, self->key_frame_at_idx);
       g_mutex_unlock (&self->property_lock);
+      break;
+    case PROP_INTRA_REFRESH_MODE:
+      g_value_set_enum (value, self->intra_refresh_mode);
+      break;
+    case PROP_INTRA_REFRESH_MBS:
+      g_value_set_uint (value, self->intra_refresh_mbs);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
