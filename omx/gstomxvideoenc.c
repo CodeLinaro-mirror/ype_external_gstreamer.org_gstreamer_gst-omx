@@ -1897,7 +1897,7 @@ gst_omx_video_enc_configure_input_buffer (GstOMXVideoEnc * self,
     default:
       GST_ERROR_OBJECT (self, "Unsupported port format %x",
           port_def.format.video.eColorFormat);
-      g_assert_not_reached ();
+      //g_assert_not_reached ();
   }
 
   GST_DEBUG_OBJECT (self,
@@ -3272,7 +3272,7 @@ gst_omx_video_enc_propose_allocation (GstVideoEncoder * encoder,
       "request at least %d buffers of size %" G_GSIZE_FORMAT, num_buffers,
       info.size);
   gst_query_add_allocation_pool (query, pool,
-      self->enc_in_port->port_def.nBufferSize, num_buffers, 0);
+      GST_VIDEO_INFO_SIZE (&info), num_buffers, 0);
 
   self->in_pool_used = FALSE;
 
