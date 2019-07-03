@@ -103,7 +103,10 @@ struct _GstOMXVideoEnc
   GMutex  property_lock;
   guint32 intra_refresh_mode;
   guint32 intra_refresh_mbs;
-
+#ifdef _USE_TARGET_VPU554_
+  guint32 downscale_width;
+  guint32 downscale_height;
+#endif
   GstFlowReturn downstream_flow_ret;
 };
 

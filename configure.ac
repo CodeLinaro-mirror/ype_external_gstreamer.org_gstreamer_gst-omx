@@ -269,6 +269,9 @@ AC_ARG_ENABLE([target-vpu554],
         [target_vpu554="${enableval}"])
 
 AM_CONDITIONAL(TARGET_VPU554, [test "x$target_vpu554" = "xyes"])
+if test "x$target_vpu554" = "xyes"; then
+AC_DEFINE(_USE_TARGET_VPU554_, 1, [vpu554 related platform support])
+fi
 
 AC_ARG_ENABLE([enable_encoder_heic],
         AC_HELP_STRING([--enable-encoder-heic],
