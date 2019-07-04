@@ -1884,7 +1884,16 @@ gst_omx_video_enc_configure_input_buffer (GstOMXVideoEnc * self,
           2 * (port_def.format.video.nStride *
           ((port_def.format.video.nFrameHeight + 1) / 2));
       break;
-
+    case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_NV12_UBWC,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+      break;
+    case QOMX_COLOR_Format32bitRGBA8888Compressed:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_RGBA8888_UBWC,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+      break;
     default:
       GST_ERROR_OBJECT (self, "Unsupported port format %x",
           port_def.format.video.eColorFormat);
@@ -2257,6 +2266,12 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
         break;
       case GST_VIDEO_FORMAT_NV12:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
+        break;
+      case GST_VIDEO_FORMAT_NV12_UBWC:
+        port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
+        break;
+      case GST_VIDEO_FORMAT_RGBA_UBWC:
+        port_def.format.video.eColorFormat = QOMX_COLOR_Format32bitRGBA8888Compressed;
         break;
       case GST_VIDEO_FORMAT_NV16:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV422SemiPlanar;
@@ -2679,6 +2694,17 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       outbuf->omx_buf->nFilledLen =
          VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, GST_VIDEO_FRAME_COMP_HEIGHT (&frame, 0));
       gst_video_frame_unmap (&frame);
+      ret = TRUE;
+      break;
+    }
+    case GST_VIDEO_FORMAT_RGBA_UBWC:
+    case GST_VIDEO_FORMAT_NV12_UBWC:
+    {
+      outbuf->omx_buf->nFilledLen = gst_buffer_get_size (inbuf);
+
+      gst_buffer_extract (inbuf, 0,
+          outbuf->omx_buf->pBuffer + outbuf->omx_buf->nOffset,
+          outbuf->omx_buf->nFilledLen);
       ret = TRUE;
       break;
     }
@@ -3272,6 +3298,8 @@ filter_supported_formats (GList * negotiation_map)
       case GST_VIDEO_FORMAT_NV12_10LE32:
       case GST_VIDEO_FORMAT_NV16:
       case GST_VIDEO_FORMAT_NV16_10LE32:
+      case GST_VIDEO_FORMAT_NV12_UBWC:
+      case GST_VIDEO_FORMAT_RGBA_UBWC:
         //case GST_VIDEO_FORMAT_ABGR:
         //case GST_VIDEO_FORMAT_ARGB:
         cur = g_list_next (cur);
