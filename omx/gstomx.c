@@ -775,6 +775,10 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
         msg->content.port_settings_changed.port = index;
         GST_DEBUG_OBJECT (comp->parent, "%s rectangle changed (port index: %u)",
           comp->name, (guint) msg->content.port_settings_changed.port);
+      } else {
+        GST_WARNING_OBJECT (comp->parent, "Never handle event:0x%x param:%d", msg->type, nData2);
+        g_slice_free (GstOMXMessage, msg);
+        break;
       }
 
       gst_omx_component_send_message (comp, msg);
