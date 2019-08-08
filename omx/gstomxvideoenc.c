@@ -36,6 +36,7 @@
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
 #include "OMX_QCOMExtns.h"
+#include <gbm_priv.h>
 
 #ifndef ALIGN
 #define ALIGN(__sz, __align) (((__align) & ((__align) - 1)) ?\
@@ -47,7 +48,12 @@
 #include <OMX_Broadcom.h>
 #include <OMX_Index.h>
 #endif
-
+struct StoreMetaDataInBuffersParams {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;
+    OMX_BOOL bStoreMetaData;
+};
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_enc_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_enc_debug_category
 
@@ -306,6 +312,7 @@ enum
   PROP_MAX_QUANT_P_FRAMES,
   PROP_MIN_QUANT_B_FRAMES,
   PROP_MAX_QUANT_B_FRAMES,
+  PROP_SHARE_BUFFER,
   PROP_QP_MODE,
   PROP_MIN_QP,
   PROP_MAX_QP,
@@ -352,6 +359,7 @@ enum
 #define GST_OMX_VIDEO_ENC_MIN_QUANT_B_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT (0xffffffff)
 
+#define GST_OMX_VIDEO_ENC_SHARE_BUFFER_DEFAULT FALSE
 #define GST_OMX_VIDEO_ENC_QP_MODE_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_MIN_QP_DEFAULT (10)
 #define GST_OMX_VIDEO_ENC_MAX_QP_DEFAULT (51)
@@ -499,6 +507,14 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
       g_param_spec_uint ("max-quant-b-frames", "B-Frame Max Quantization",
           "Max Quantization parameter for B-frames (0xffffffff=component default)",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_SHARE_BUFFER,
+      g_param_spec_boolean ("share-buffer",
+          "share buffer with source",
+          "share buffer with source",
+          GST_OMX_VIDEO_ENC_SHARE_BUFFER_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -739,6 +755,8 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->max_quant_i_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_I_FRAMES_DEFAULT;
   self->max_quant_p_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_P_FRAMES_DEFAULT;
   self->max_quant_b_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT;
+
+  self->enc_share_frame_buffer = GST_OMX_VIDEO_ENC_SHARE_BUFFER_DEFAULT;
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   self->qp_mode = GST_OMX_VIDEO_ENC_QP_MODE_DEFAULT;
@@ -1500,6 +1518,9 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
     case PROP_MAX_QUANT_B_FRAMES:
       self->max_quant_b_frames = g_value_get_uint (value);
       break;
+    case PROP_SHARE_BUFFER:
+      self->enc_share_frame_buffer = g_value_get_boolean (value);
+      break;
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
     case PROP_QP_MODE:
@@ -1658,6 +1679,9 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       break;
     case PROP_MAX_QUANT_B_FRAMES:
       g_value_set_uint (value, self->max_quant_b_frames);
+      break;
+    case PROP_SHARE_BUFFER:
+      g_value_set_boolean(value, self->enc_share_frame_buffer);
       break;
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -2507,6 +2531,7 @@ gst_omx_video_enc_ensure_nb_in_buffers (GstOMXVideoEnc * self)
 static gboolean
 gst_omx_video_enc_allocate_in_buffers (GstOMXVideoEnc * self)
 {
+  self->enc_in_port->enc_share_frame_buffer = self->enc_share_frame_buffer;
   switch (self->input_allocation) {
     case GST_OMX_BUFFER_ALLOCATION_ALLOCATE_BUFFER:
       if (gst_omx_port_allocate_buffers (self->enc_in_port) != OMX_ErrorNone)
@@ -2517,6 +2542,9 @@ gst_omx_video_enc_allocate_in_buffers (GstOMXVideoEnc * self)
         return FALSE;
       break;
     case GST_OMX_BUFFER_ALLOCATION_USE_BUFFER:
+      if(gst_omx_port_use_buffers(self->enc_in_port, NULL) != OMX_ErrorNone)
+        return FALSE;
+      break;
     default:
       /* Not supported */
       g_return_val_if_reached (FALSE);
@@ -2581,6 +2609,9 @@ static GstOMXBufferAllocation
 gst_omx_video_enc_pick_input_allocation_mode (GstOMXVideoEnc * self,
     GstBuffer * inbuf)
 {
+  if(self->enc_share_frame_buffer)
+    return GST_OMX_BUFFER_ALLOCATION_USE_BUFFER;
+
   if (!gst_omx_is_dynamic_allocation_supported ())
     return GST_OMX_BUFFER_ALLOCATION_ALLOCATE_BUFFER;
 
@@ -2872,6 +2903,20 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       /* The local port_def is now obsolete so get it again. */
       gst_omx_port_get_port_definition (self->enc_in_port, &port_def);
     }
+  }
+  if(self->enc_share_frame_buffer){
+    struct StoreMetaDataInBuffersParams sMetadataMode;
+    GST_OMX_INIT_STRUCT(&sMetadataMode);
+    sMetadataMode.nPortIndex = self->enc_in_port->index;
+    sMetadataMode.bStoreMetaData = OMX_TRUE;
+    GST_DEBUG_OBJECT (self, "set meta mode");
+    if (gst_omx_component_set_parameter(self->enc_in_port->comp,
+      (OMX_INDEXTYPE)OMX_QcomIndexParamVideoMetaBufferMode,
+      (OMX_PTR)&sMetadataMode) != OMX_ErrorNone){
+        GST_ERROR_OBJECT (self, "set meta mode fail");
+        return FALSE;
+    }
+    GST_DEBUG_OBJECT (self, "set meta mode succ");
   }
 
   negotiation_map =
@@ -3194,6 +3239,8 @@ _process_input_crop_metadata (GstOMXVideoEnc * self, OMX_BUFFERHEADERTYPE *pOmxB
 }
 #endif
 
+#define SIG_OF_QVMETA(vmeta)  (unsigned int)((vmeta)->offset[2])
+#define FD_OF_QVMETA(vmeta)   (int)((vmeta)->stride[2])
 static gboolean
 gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
     GstOMXBuffer * outbuf)
@@ -3203,7 +3250,47 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
   OMX_PARAM_PORTDEFINITIONTYPE *port_def = &self->enc_in_port->port_def;
   gboolean ret = FALSE;
   GstVideoFrame frame;
-
+  GST_DEBUG_OBJECT (self, "self->enc_share_frame_buffer %d", self->enc_share_frame_buffer);
+  if(self->enc_share_frame_buffer) {
+    OMX_S32 nFds = 1;
+    OMX_S32 nInts = 3;
+    GstVideoMeta *QVMeta = gst_buffer_get_video_meta(inbuf);
+    gsize offset = 0;
+    gsize maxsize = 0;
+    gsize size = 0;
+    GST_DEBUG_OBJECT (self, "QVMeta %p", QVMeta);
+    MetaBuffer *pMetaBuffer = (MetaBuffer *)(outbuf->omx_buf->pBuffer);
+    NativeHandle* pMetaHandle = NULL;
+    if (!QVMeta || !pMetaBuffer) {
+      GST_ERROR_OBJECT (self, "QVMeta %p pMetaBuffer %p", QVMeta, pMetaBuffer);
+      return FALSE;
+    }
+    if (SIG_OF_QVMETA(QVMeta) != GST_MAKE_FOURCC('Q','a','U','T')) {
+      GST_ERROR_OBJECT (self, "Not found QaUT signature on input frame gstbuf %p GstVideoMeta %p, couldn't share frame buf", inbuf, QVMeta);
+      return FALSE;
+    }
+    pMetaHandle = pMetaBuffer->meta_handle;
+    if (!pMetaHandle) {
+      GST_ERROR_OBJECT (self, "pMetaHandle is NULL");
+      return FALSE;
+    }
+    g_warn_if_fail((outbuf->port->port_def.format.video.eColorFormat == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed || outbuf->port->port_def.format.video.eColorFormat == OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m/*same as QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m*/) && "Enc share-buffer only support VPU nv12 and nv12_ubwc fmt!");
+    size = gst_buffer_get_sizes(inbuf, &offset, &maxsize);
+    pMetaHandle->version = sizeof(NativeHandle);
+    pMetaHandle->numFds = nFds;
+    pMetaHandle->numInts = nInts;
+    pMetaHandle->data[0] = FD_OF_QVMETA(QVMeta);
+    pMetaHandle->data[1] = 0; //offset
+    pMetaHandle->data[2] = maxsize > size ? maxsize: size;
+    pMetaHandle->data[3] = ITUR601; //TODO: will investigate this parameter's impact later
+    if (outbuf->port->port_def.format.video.eColorFormat == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed){
+      pMetaHandle->data[3] |= GBM_BO_USAGE_UBWC_ALIGNED_QTI;
+    }
+    pMetaBuffer->buffer_type = CameraSource;
+    GST_DEBUG_OBJECT (self, "fill meta buffer, buffer data size %d, max size %d, data[2] %d\n", size, maxsize, pMetaHandle->data[2]);
+    ret = TRUE;
+    goto done;
+  }
   if (info->width != port_def->format.video.nFrameWidth ||
       info->height != port_def->format.video.nFrameHeight) {
     GST_ERROR_OBJECT (self, "Width or height do not match");
