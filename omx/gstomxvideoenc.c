@@ -873,9 +873,10 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
   {
     OMX_ERRORTYPE err;
 
-    if (!gst_omx_video_enc_set_bitrate (self))
-      return FALSE;
-
+    if (self->control_rate != 0xffffffff || self->target_bitrate != 0xffffffff) {
+      if (!gst_omx_video_enc_set_bitrate (self))
+        return FALSE;
+    }
     if (self->quant_i_frames != 0xffffffff ||
         self->quant_p_frames != 0xffffffff ||
         self->quant_b_frames != 0xffffffff) {
@@ -2383,8 +2384,9 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
 
   /* Some OMX implementations reset the bitrate after setting the compression
    * format, see bgo#698049, so re-set it */
-  gst_omx_video_enc_set_bitrate (self);
-
+  if (self->control_rate != 0xffffffff || self->target_bitrate != 0xffffffff) {
+    gst_omx_video_enc_set_bitrate (self);
+  }
   if (self->input_state)
     gst_video_codec_state_unref (self->input_state);
   self->input_state = gst_video_codec_state_ref (state);
