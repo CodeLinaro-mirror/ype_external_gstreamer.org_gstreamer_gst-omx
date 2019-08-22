@@ -27,6 +27,14 @@
 
 #include "gstomx.h"
 
+#ifdef NO_DEF_SPSPPSPAR
+#include "OMX_Types.h"
+typedef struct PrependSPSPPSToIDRFramesParams {
+  OMX_U32 nSize;
+  OMX_VERSIONTYPE nVersion;
+  OMX_BOOL bEnable;
+} PrependSPSPPSToIDRFramesParams;
+#endif
 G_BEGIN_DECLS
 
 #define GST_TYPE_OMX_VIDEO_ENC \
