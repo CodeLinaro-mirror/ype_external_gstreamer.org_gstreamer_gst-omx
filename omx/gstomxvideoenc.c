@@ -879,7 +879,8 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
         g_list_free_full (self->key_frame_idx_list, g_free);
       }
       self->key_frame_at_idx = g_value_dup_string (value);
-      self->key_frame_idx_list = parse_key_frame_idx(self->key_frame_at_idx);
+      if(self->key_frame_at_idx)
+        self->key_frame_idx_list = parse_key_frame_idx(self->key_frame_at_idx);
       g_mutex_unlock (&self->property_lock);
       break;
     case PROP_INTRA_REFRESH_MODE:
@@ -2385,7 +2386,7 @@ parse_key_frame_idx(gchar *key_frame_idx)
   p_val = g_new (gint, 1);
   if (p_val)
     *p_val = val;
-  if (*p_val < 0) {
+  if (p_val && *p_val < 0) {
     g_free (p_val);
     GST_ERROR("ERROR: Negative key frame index!!");
     return NULL;
@@ -2400,7 +2401,7 @@ parse_key_frame_idx(gchar *key_frame_idx)
         p_val = g_new (gint, 1);
         if (p_val)
           *p_val = val;
-        if (*p_val < 0) {
+        if (p_val && *p_val < 0) {
           g_free (p_val);
           g_list_free_full (key_frame_idx_list , g_free);
           GST_ERROR("Negative key frame index!!");
