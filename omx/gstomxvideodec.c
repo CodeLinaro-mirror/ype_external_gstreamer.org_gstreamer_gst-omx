@@ -117,10 +117,38 @@ static void
 _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
 {
 
-  if (pOutBuf && pOutBuf->self) {
-    if (gst_omx_component_get_state (pOutBuf->self->dec, 0) > OMX_StateIdle)
-    {
+  if (pOutBuf && pOutBuf->self && pOutBuf->self->dec) {
+    gboolean port_actived;
+    GstOMXPort * port;
+    port = pOutBuf->self->dec_out_port;
+
+    g_mutex_lock (&port->comp->lock);
+    port_actived =
+        !port->flushing && !port->disabled_pending && port->port_def.bEnabled;
+    g_mutex_unlock (&port->comp->lock);
+
+    /* better to have a valid timeout, otherwise get_state will
+     * immediately return false when there is no msgs in the
+     * msg queue, and causes the buffer won't be reused for not
+     * in the pending buffer queue */
+    if (gst_omx_component_get_state (pOutBuf->self->dec,
+          1 * GST_MSECOND) > OMX_StateIdle && port_actived) {
+      GST_LOG_OBJECT (pOutBuf->self, "release pBuffer %p (omxdecbuf %p)",
+          pOutBuf->pBuffer, pOutBuf);
       gst_omx_port_release_buffer (pOutBuf->self->dec_out_port,pOutBuf->pBuffer);
+    } else {
+      GstOMXPort *port1, *port2;
+
+      port1 = pOutBuf->pBuffer->port;
+      port2 = pOutBuf->self->dec_out_port;
+      if (port1 && port2 && port1 == port2) {
+        /* ensure the buffer can be reused again, otherwise
+         * will cause the available buffers decreases to
+         * pipeline cannot roll */
+        g_queue_push_tail (&port1->pending_buffers,
+            pOutBuf->pBuffer);
+        g_cond_broadcast (&port1->comp->messages_cond);
+      }
     }
     g_object_unref (pOutBuf->self);
   }
