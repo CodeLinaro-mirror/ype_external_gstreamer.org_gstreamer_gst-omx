@@ -380,6 +380,15 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingVP9],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_VP9, test "x$HAVE_VP9" = "xyes")
 
+AC_CHECK_DECLS([OMX_VIDEO_CodingDIVX],
+  [
+    AC_DEFINE(HAVE_DIVX, 1, [OpenMAX IL has DIVX support])
+    HAVE_DIVX=yes
+  ], [
+    HAVE_DIVX=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_DIVX, test "x$HAVE_DIVX" = "xyes")
+
 AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
   [
     AC_DEFINE(HAVE_HEVC, 1, [OpenMAX IL has HEVC support])
