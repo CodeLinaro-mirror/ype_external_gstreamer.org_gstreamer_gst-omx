@@ -3,6 +3,8 @@ plugin_LTLIBRARIES = libgstomx.la
 if HAVE_VP8
 VP8_C_FILES=gstomxvp8dec.c
 VP8_H_FILES=gstomxvp8dec.h
+VP8ENC_C_FILES=gstomxvp8enc.c
+VP8ENC_H_FILES=gstomxvp8enc.h
 endif
 
 if HAVE_THEORA
@@ -42,6 +44,7 @@ libgstomx_la_SOURCES = \
 	gstomxh263dec.c \
 	gstomxwmvdec.c \
 	$(VP8_C_FILES) \
+	$(VP8ENC_C_FILES) \
 	$(THEORA_C_FILES) \
 	$(H265_C_FILES) \
 	$(VP9_C_FILES) \
@@ -73,6 +76,7 @@ noinst_HEADERS = \
 	gstomxh263dec.h \
 	gstomxwmvdec.h \
 	$(VP8_H_FILES) \
+	$(VP8ENC_H_FILES) \
 	$(THEORA_H_FILES) \
 	$(H265_H_FILES) \
 	$(VP9_H_FILES) \
