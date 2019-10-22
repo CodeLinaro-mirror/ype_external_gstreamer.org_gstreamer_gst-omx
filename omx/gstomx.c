@@ -53,6 +53,9 @@
 #include "gstomxvp9dec.h"
 #include "gstomxdivx311videodec.h"
 #include "gstomxdivxvideodec.h"
+#if _ENABLE_ENCODER_HEIC_
+#include "gstomxheicenc.h"
+#endif
 
 GST_DEBUG_CATEGORY (gstomx_debug);
 #define GST_CAT_DEFAULT gstomx_debug
@@ -3500,6 +3503,10 @@ static const GGetTypeFunction types[] = {
       , gst_omx_divx_video_dec_get_type
       , gst_omx_divx311_video_dec_get_type
 #endif
+#if _ENABLE_ENCODER_HEIC_
+      , gst_omx_heic_enc_get_type
+#endif
+
 
 };
 
