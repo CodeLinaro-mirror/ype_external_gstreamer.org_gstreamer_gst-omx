@@ -400,6 +400,17 @@ if test "x$ac_cv_omx_target" = "xzynqultrascaleplus"; then
     AC_CHECK_HEADER([OMX_Allegro.h], [], [AC_ERROR([Need Allegro OMX headers to build for Zynq UltraScale+. Use --with-omx-header-path= argument to specify the path of those headers.])], [AC_INCLUDES_DEFAULT])
 fi
 
+AC_ARG_ENABLE([enable_encoder_heic],
+        AC_HELP_STRING([--enable-encoder-heic],
+                [Enable conditional compile [default=no]]),
+        [enable_encoder_heic="${enableval}"])
+
+
+AM_CONDITIONAL(ENABLE_ENCODER_HEIC, [test "x$enable_encoder_heic" = "xyes"])
+if test "x$enable_encoder_heic" = "xyes"; then
+AC_DEFINE(_ENABLE_ENCODER_HEIC_, 1, [support encoder heic])
+fi
+
 dnl *** set variables based on configure arguments ***
 
 dnl set license and copyright notice

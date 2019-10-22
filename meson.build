@@ -179,6 +179,12 @@ omx_staging_inc_path = get_option('staging_inc_path')
 if omx_staging_inc_path != ''
   gst_omx_args += ['-I' + omx_staging_inc_path]
 endif
+omx_enable_encoder_heic = get_option('enable-encoder-heic')
+if omx_enable_encoder_heic == 'yes'
+  cdata.set('_ENABLE_ENCODER_HEIC_', 1)
+else
+  cdata.set('_ENABLE_ENCODER_HEIC_', 0)
+endif
 default_omx_struct_packing = 0
 omx_target = get_option ('target')
 if omx_target == 'generic'

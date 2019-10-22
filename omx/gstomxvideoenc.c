@@ -2515,6 +2515,13 @@ gst_omx_video_enc_configure_input_buffer (GstOMXVideoEnc * self,
           port_def.format.video.nFrameWidth,
           port_def.format.video.nFrameHeight);
       break;
+#if _ENABLE_ENCODER_HEIC_
+    case QOMX_COLOR_FormatYUV420PackedSemiPlanar512m:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_NV12_512,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+    break;
+#endif
     default:
       GST_ERROR_OBJECT (self, "Unsupported port format %x",
           port_def.format.video.eColorFormat);
@@ -2950,6 +2957,11 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       case GST_VIDEO_FORMAT_NV12:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
         break;
+#if _ENABLE_ENCODER_HEIC_
+      case GST_VIDEO_FORMAT_NV12_512:
+        port_def.format.video.eColorFormat = QOMX_COLOR_FormatYUV420PackedSemiPlanar512m;
+        break;
+#endif
       case GST_VIDEO_FORMAT_NV12_UBWC:
         port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
         break;
@@ -3465,6 +3477,9 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       ret = TRUE;
       break;
     }
+#if _ENABLE_ENCODER_HEIC_
+    case GST_VIDEO_FORMAT_NV12_512:
+#endif
     case GST_VIDEO_FORMAT_RGBA_UBWC:
     case GST_VIDEO_FORMAT_NV12_UBWC:
     {
