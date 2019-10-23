@@ -43,6 +43,12 @@ G_BEGIN_DECLS
 typedef struct _GstOMXH265Enc GstOMXH265Enc;
 typedef struct _GstOMXH265EncClass GstOMXH265EncClass;
 
+typedef enum _GstOMXH265EncSliceMode
+{
+  GST_OMX_H265_ENC_SLICE_MODE_DISABLE = 0,
+  GST_OMX_H265_ENC_SLICE_MODE_BITS = 3
+}GstOMXH265EncSliceMode;
+
 struct _GstOMXH265Enc
 {
   GstOMXVideoEnc parent;
@@ -58,6 +64,9 @@ struct _GstOMXH265Enc
 #endif
 
   GList *headers;
+  GstOMXH265EncSliceMode multislice_mode;
+  guint32 multislice_value;
+  gboolean multisliceinfo_extradata_enable;
 };
 
 struct _GstOMXH265EncClass
