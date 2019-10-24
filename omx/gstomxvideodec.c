@@ -3439,8 +3439,10 @@ gst_omx_video_dec_finish (GstVideoDecoder * decoder)
       GST_DEBUG_OBJECT (self, "Drained component");
 
   } else {
-    g_cond_wait (&self->drain_cond, &self->drain_lock);
-    GST_DEBUG_OBJECT (self, "Drained component");
+    if (self->downstream_flow_ret != GST_FLOW_FLUSHING) {
+      g_cond_wait (&self->drain_cond, &self->drain_lock);
+    }
+    GST_DEBUG_OBJECT (self, "Drained component flow ret:%s", gst_flow_get_name (self->downstream_flow_ret));
   }
 
   g_mutex_unlock (&self->drain_lock);
