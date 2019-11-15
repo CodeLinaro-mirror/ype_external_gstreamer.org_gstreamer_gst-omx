@@ -109,9 +109,14 @@ enum
 {
   PROP_0,
   PROP_INTERNAL_ENTROPY_BUFFERS,
+  PROP_SECURE,
+  PROP_DYNAMIC_INPUT_BUFFER,
 };
 
 #define GST_OMX_VIDEO_DEC_INTERNAL_ENTROPY_BUFFERS_DEFAULT (5)
+#define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
+#define GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT          (FALSE)
+
 
 /* class initialization */
 
@@ -196,16 +201,23 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
     gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
   vinfo = &state->info;
 
-  if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf->pBuffer,
-                pBuffer->omx_buf->nAllocLen, 0,
-                pBuffer->omx_buf->nAllocLen, NULL, NULL);
-  else
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf->pBuffer,
-                pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
-                pBuffer->omx_buf->nFilledLen, NULL, NULL);
+  if (dec->secure) {
+    /* Use the fake size for secure decode case, since the secure
+     * omx output buffer couldn't be mapped later
+     */
+    out_buf = gst_buffer_new_allocate (NULL, 1, NULL);
+  } else {
+    if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
+      out_buf = gst_buffer_new_wrapped_full (0,
+                  (gpointer) pBuffer->omx_buf->pBuffer,
+                  pBuffer->omx_buf->nAllocLen, 0,
+                  pBuffer->omx_buf->nAllocLen, NULL, NULL);
+    else
+      out_buf = gst_buffer_new_wrapped_full (0,
+                  (gpointer) pBuffer->omx_buf->pBuffer,
+                  pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
+                  pBuffer->omx_buf->nFilledLen, NULL, NULL);
+  }
 
   if (out_buf) {
     gsize offsets[GST_VIDEO_MAX_PLANES];
@@ -296,9 +308,7 @@ static void
 gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     const GValue * value, GParamSpec * pspec)
 {
-#ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (object);
-#endif
 
   switch (prop_id) {
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -306,6 +316,12 @@ gst_omx_video_dec_set_property (GObject * object, guint prop_id,
       self->internal_entropy_buffers = g_value_get_uint (value);
       break;
 #endif
+    case PROP_SECURE:
+      self->secure = g_value_get_boolean (value);
+      break;
+    case PROP_DYNAMIC_INPUT_BUFFER:
+      self->dynamic_input_buffer_mode = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -316,9 +332,7 @@ static void
 gst_omx_video_dec_get_property (GObject * object, guint prop_id,
     GValue * value, GParamSpec * pspec)
 {
-#ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (object);
-#endif
 
   switch (prop_id) {
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -326,6 +340,12 @@ gst_omx_video_dec_get_property (GObject * object, guint prop_id,
       g_value_set_uint (value, self->internal_entropy_buffers);
       break;
 #endif
+    case PROP_SECURE:
+      g_value_set_boolean (value, self->secure);
+      break;
+    case PROP_DYNAMIC_INPUT_BUFFER:
+      g_value_set_boolean (value, self->dynamic_input_buffer_mode);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -353,6 +373,21 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 #endif
+  g_object_class_install_property (gobject_class, PROP_SECURE,
+      g_param_spec_boolean ("secure", "Secure playback mode",
+          "If enabled, the output and input buffer will be secure,"
+          "so the two buffers copying are forbidden",
+          GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_DYNAMIC_INPUT_BUFFER,
+      g_param_spec_boolean ("dynamic-input-buffer-mode", "Dynamic input buffer mode",
+          "If enabled, the input buffer should be allocated outside of the gstomxvideodec,"
+          "and pass the input buffer to gstomxvideodec",
+          GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
 
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_change_state);
@@ -404,6 +439,8 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
   self->outstanding_bufs = NULL;
+  self->secure = GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT;
+  self->dynamic_input_buffer_mode = GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT;
 }
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -451,12 +488,36 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (decoder);
   GstOMXVideoDecClass *klass = GST_OMX_VIDEO_DEC_GET_CLASS (self);
   gint in_port_index, out_port_index;
+  const gchar *component_name = NULL;
 
   GST_DEBUG_OBJECT (self, "Opening decoder");
 
+
+  GstCaps *caps;
+
+  caps = gst_video_decoder_proxy_getcaps (decoder, NULL, NULL);
+
+  if (self->secure) {
+    if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.avc",
+                OMX_MAX_STRINGNAME_SIZE)) {
+      component_name = "OMX.qcom.video.decoder.avc.secure";
+    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.mpeg2",
+                OMX_MAX_STRINGNAME_SIZE)) {
+      component_name = "OMX.qcom.video.decoder.mpeg2.secure";
+    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.hevc",
+                OMX_MAX_STRINGNAME_SIZE)) {
+      component_name = "OMX.qcom.video.decoder.hevc.secure";
+    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.vp9",
+                OMX_MAX_STRINGNAME_SIZE)) {
+      component_name = "OMX.qcom.video.decoder.vp9.secure";
+    }
+  } else {
+    component_name = klass->cdata.component_name;
+  }
+
   self->dec =
       gst_omx_component_new (GST_OBJECT_CAST (self), klass->cdata.core_name,
-      klass->cdata.component_name, klass->cdata.component_role,
+      component_name, klass->cdata.component_role,
       klass->cdata.hacks);
   self->started = FALSE;
 
@@ -557,6 +618,30 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
     return FALSE;
 #endif
 
+  if (self->dynamic_input_buffer_mode) {
+    AllocateNativeHandleParams sAllocNativeHandle;
+    OMX_ERRORTYPE err;
+    GST_OMX_INIT_STRUCT(&sAllocNativeHandle);
+    sAllocNativeHandle.nPortIndex = self->dec_in_port->index;
+    sAllocNativeHandle.enable = OMX_TRUE;
+    err = gst_omx_component_set_parameter(self->dec,
+        (OMX_INDEXTYPE)OMX_GoogleAndroidIndexAllocateNativeHandle,
+        (OMX_PTR)&sAllocNativeHandle);
+    if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT(self, "Error OMX_GoogleAndroidIndexAllocateNativeHandle");
+    }
+
+    OMX_PARAM_PORTDEFINITIONTYPE sPortDef;
+    GST_OMX_INIT_STRUCT(&sPortDef);
+    sPortDef.nPortIndex = self->dec_in_port->index;
+    err = gst_omx_component_get_parameter(self->dec,
+        (OMX_INDEXTYPE)OMX_IndexParamPortDefinition,
+        (OMX_PTR)&sPortDef);
+    if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT(self, "Error GetParameter OMX_IndexParamPortDefinition PORT_INDEX_IN");
+    }
+  }
+
   return TRUE;
 }
 
@@ -588,7 +673,7 @@ gst_omx_video_dec_shutdown (GstOMXVideoDec * self)
     }
   }
 
-  /* Otherwise we didn't use EGL and just fall back to 
+  /* Otherwise we didn't use EGL and just fall back to
    * shutting down the decoder */
 #endif
 
@@ -3062,6 +3147,7 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
   gboolean first_ouput_buffer = TRUE;
   guint memory_idx = 0;         /* only used in dynamic buffer mode */
   gsize copied = 0;
+  GstMapInfo info;
 
   self = GST_OMX_VIDEO_DEC (decoder);
 
@@ -3197,7 +3283,7 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
           goto too_large_codec_data;
         }
 
-        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);;
+        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);
         gst_buffer_extract (codec_data, 0,
             buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
             buf->omx_buf->nFilledLen);
@@ -3255,14 +3341,30 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
       GST_LOG_OBJECT (self,
           "Copying %d bytes (frame offset %d) to the component",
           (guint) buf->omx_buf->nFilledLen, offset);
-
-      copied = gst_buffer_extract (frame->input_buffer, offset,
-          buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
-          buf->omx_buf->nFilledLen);
-      if (copied < buf->omx_buf->nFilledLen) {
-        GST_ERROR_OBJECT(self, "Wanted %u bytes from frame, got %u.", (unsigned) buf->omx_buf->nFilledLen, copied);
-        return GST_FLOW_ERROR;
+      SecureBitsIonBuf *sec_ion_buf;
+      if (self->dynamic_input_buffer_mode) {
+        gst_buffer_map (frame->input_buffer, &info, GST_MAP_READ);
+        sec_ion_buf = (SecureBitsIonBuf *)info.data;
+        buf->buf_idx = sec_ion_buf->buf_idx;
+        GST_ERROR("ccc buf idx:%d sizeof:%d", buf->buf_idx, sizeof(SecureBitsIonBuf));
+        NativeHandle *pNativeHandle = (NativeHandle *)(buf->omx_buf->pBuffer);
+        pNativeHandle->data[0] = sec_ion_buf->data_fd;
+        buf->omx_buf->nFilledLen = sec_ion_buf->size;
+        size = sec_ion_buf->size;
+        gst_buffer_unmap (frame->input_buffer, &info);
+        GST_DEBUG_OBJECT (self, "empty this buffer fd:%d size:%d sec ion size:%d nAllocLen:%d\n",
+            sec_ion_buf->data_fd, buf->omx_buf->nFilledLen, sec_ion_buf->size, buf->omx_buf->nAllocLen);
+        copied = buf->omx_buf->nFilledLen;
+      } else {
+        copied = gst_buffer_extract (frame->input_buffer, offset,
+            buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
+            buf->omx_buf->nFilledLen);
+        if (copied < buf->omx_buf->nFilledLen) {
+          GST_ERROR_OBJECT(self, "Wanted %u bytes from frame, got %u.", (unsigned) buf->omx_buf->nFilledLen, copied);
+          return GST_FLOW_ERROR;
+        }
       }
+
       GST_DEBUG_OBJECT(self, "Copied %u bytes from input frame to port's buffer.",  copied);
 
       offset += buf->omx_buf->nFilledLen;

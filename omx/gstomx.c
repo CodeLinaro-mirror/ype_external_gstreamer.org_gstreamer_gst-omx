@@ -912,9 +912,13 @@ EmptyBufferDone (OMX_HANDLETYPE hComponent, OMX_PTR pAppData,
   msg->content.buffer_done.buffer = pBuffer;
   msg->content.buffer_done.empty = OMX_TRUE;
 
+  gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+      gst_message_new_element (GST_OBJECT_CAST (comp->parent),
+        gst_structure_new ("omx-video-sec-etbd", "buf-idx", G_TYPE_INT, buf->buf_idx, NULL)));
+
   log_omx_api_trace_buffer (comp, "EmptyBufferDone", buf);
-  GST_LOG_OBJECT (comp->parent, "%s port %u emptied buffer %p (%p)",
-      comp->name, buf->port->index, buf, buf->omx_buf->pBuffer);
+  GST_LOG_OBJECT (comp->parent, "%s port %u emptied buffer %p (%p) buf-idx:%d",
+      comp->name, buf->port->index, buf, buf->omx_buf->pBuffer, buf->buf_idx);
 
   gst_omx_component_send_message (comp, msg);
 

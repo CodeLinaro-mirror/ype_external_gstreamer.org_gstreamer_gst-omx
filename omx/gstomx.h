@@ -228,6 +228,20 @@ typedef struct _GstOMXBuffer GstOMXBuffer;
 typedef struct _GstOMXClassData GstOMXClassData;
 typedef struct _GstOMXMessage GstOMXMessage;
 
+typedef struct _NativeHandle {
+    OMX_S32 version;        /* sizeof(native_handle_t) */
+    OMX_S32 numFds;         /* number of file-descriptors at &data[0] */
+    OMX_S32 numInts;        /* number of ints at &data[numFds] */
+    OMX_S32 data[0];        /* numFds + numInts ints */
+} NativeHandle;
+
+typedef struct EnableAndroidNativeBuffersParams {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;
+    OMX_BOOL enable;
+} AllocateNativeHandleParams;
+
 typedef enum {
   /* Everything good and the buffer is valid */
   GST_OMX_ACQUIRE_BUFFER_OK = 0,
@@ -410,6 +424,7 @@ struct _GstOMXBuffer {
   GstBuffer *input_buffer;
   gboolean input_buffer_mapped;
   GstMapInfo map;
+  gint buf_idx;
 };
 
 struct _GstOMXClassData {

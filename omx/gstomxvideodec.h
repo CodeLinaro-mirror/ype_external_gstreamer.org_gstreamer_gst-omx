@@ -33,6 +33,21 @@
 
 G_BEGIN_DECLS
 
+
+#include <linux/msm_ion.h>
+#include <ion/ion.h>
+
+typedef struct _SecureBitsIonBuf {
+  int dev_fd;
+  struct ion_allocation_data alloc_data;
+  int data_fd;
+  unsigned char* buf_cpuaddr;
+  int size;
+  int used;
+  int buf_idx;
+} SecureBitsIonBuf;
+
+
 #define GST_TYPE_OMX_VIDEO_DEC \
   (gst_omx_video_dec_get_type())
 #define GST_OMX_VIDEO_DEC(obj) \
@@ -104,6 +119,8 @@ struct _GstOMXVideoDec
   GQuark omx_outbuf_quark;
 #endif
   GList *outstanding_bufs;
+  gboolean secure;
+  gboolean dynamic_input_buffer_mode;
 };
 
 struct _GstOMXVideoDecClass
