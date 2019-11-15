@@ -371,6 +371,15 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingTheora],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_THEORA, test "x$HAVE_THEORA" = "xyes")
 
+AC_CHECK_DECLS([OMX_VIDEO_CodingVP9],
+  [
+    AC_DEFINE(HAVE_VP9, 1, [OpenMAX IL has VP9 support])
+    HAVE_VP9=yes
+  ], [
+    HAVE_VP9=no
+  ], [[$VIDEO_HEADERS]])
+AM_CONDITIONAL(HAVE_VP9, test "x$HAVE_VP9" = "xyes")
+
 AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
   [
     AC_DEFINE(HAVE_HEVC, 1, [OpenMAX IL has HEVC support])
@@ -380,6 +389,14 @@ AC_CHECK_DECLS([OMX_VIDEO_CodingHEVC],
   ], [[$VIDEO_HEADERS]])
 AM_CONDITIONAL(HAVE_HEVC, test "x$HAVE_HEVC" = "xyes")
 
+AC_CHECK_MEMBER([PrependSPSPPSToIDRFramesParams.bEnable],
+  [
+    NO_DEF_SPSPPSPAR=no
+  ], [
+    AC_DEFINE(NO_DEF_SPSPPSPAR, 1, [SPSPPS PAR external support])
+    NO_DEF_SPSPPSPAR=yes
+  ], [[$QCOM_EXT_HEADERS]])
+AM_CONDITIONAL(NO_DEF_SPSPPSPAR, test "x$NO_DEF_SPSPPSPAR" = "xyes")
 if test "x$ac_cv_omx_target" = "xzynqultrascaleplus"; then
     AC_CHECK_HEADER([OMX_Allegro.h], [], [AC_ERROR([Need Allegro OMX headers to build for Zynq UltraScale+. Use --with-omx-header-path= argument to specify the path of those headers.])], [AC_INCLUDES_DEFAULT])
 fi
