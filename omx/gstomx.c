@@ -49,6 +49,7 @@
 #include "gstomxamrdec.h"
 #include "gstomxanalogaudiosink.h"
 #include "gstomxhdmiaudiosink.h"
+#include "gstomxvp9dec.h"
 
 GST_DEBUG_CATEGORY (gstomx_debug);
 #define GST_CAT_DEFAULT gstomx_debug
@@ -774,6 +775,10 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
         msg->content.port_settings_changed.port = index;
         GST_DEBUG_OBJECT (comp->parent, "%s rectangle changed (port index: %u)",
           comp->name, (guint) msg->content.port_settings_changed.port);
+      } else {
+        GST_WARNING_OBJECT (comp->parent, "Never handle event:0x%x param:%d", msg->type, nData2);
+        g_slice_free (GstOMXMessage, msg);
+        break;
       }
 
       gst_omx_component_send_message (comp, msg);
@@ -3471,6 +3476,9 @@ static const GGetTypeFunction types[] = {
 #endif
 #ifdef HAVE_HEVC
       , gst_omx_h265_enc_get_type, gst_omx_h265_dec_get_type
+#endif
+#ifdef HAVE_VP9
+      , gst_omx_vp9_dec_get_type
 #endif
 };
 
