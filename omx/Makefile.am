@@ -3,6 +3,8 @@ plugin_LTLIBRARIES = libgstomx.la
 if HAVE_VP8
 VP8_C_FILES=gstomxvp8dec.c
 VP8_H_FILES=gstomxvp8dec.h
+VP8ENC_C_FILES=gstomxvp8enc.c
+VP8ENC_H_FILES=gstomxvp8enc.h
 endif
 
 if HAVE_THEORA
@@ -26,6 +28,13 @@ VP9_C_FILES=gstomxvp9dec.c
 VP9_H_FILES=gstomxvp9dec.h
 endif
 
+if HAVE_DIVX
+DIVX_C_FILES=gstomxdivxvideodec.c \
+             gstomxdivx311videodec.c
+DIVX_H_FILES=gstomxdivxvideodec.h \
+             gstomxdivx311videodec.h
+endif
+
 libgstomx_la_SOURCES = \
 	gstomx.c \
 	gstomxbufferpool.c \
@@ -42,9 +51,11 @@ libgstomx_la_SOURCES = \
 	gstomxh263dec.c \
 	gstomxwmvdec.c \
 	$(VP8_C_FILES) \
+	$(VP8ENC_C_FILES) \
 	$(THEORA_C_FILES) \
 	$(H265_C_FILES) \
 	$(VP9_C_FILES) \
+	$(DIVX_C_FILES) \
 	gstomxmpeg4videoenc.c \
 	gstomxh264enc.c \
 	gstomxh263enc.c \
@@ -73,9 +84,11 @@ noinst_HEADERS = \
 	gstomxh263dec.h \
 	gstomxwmvdec.h \
 	$(VP8_H_FILES) \
+	$(VP8ENC_H_FILES) \
 	$(THEORA_H_FILES) \
 	$(H265_H_FILES) \
 	$(VP9_H_FILES) \
+	$(DIVX_H_FILES) \
 	gstomxmpeg4videoenc.h \
 	gstomxh264enc.h \
 	gstomxh263enc.h \

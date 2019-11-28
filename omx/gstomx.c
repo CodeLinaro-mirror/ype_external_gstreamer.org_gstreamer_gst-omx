@@ -36,6 +36,7 @@
 #include "gstomxh263dec.h"
 #include "gstomxh265dec.h"
 #include "gstomxvp8dec.h"
+#include "gstomxvp8enc.h"
 #include "gstomxtheoradec.h"
 #include "gstomxwmvdec.h"
 #include "gstomxmpeg4videoenc.h"
@@ -50,6 +51,8 @@
 #include "gstomxanalogaudiosink.h"
 #include "gstomxhdmiaudiosink.h"
 #include "gstomxvp9dec.h"
+#include "gstomxdivx311videodec.h"
+#include "gstomxdivxvideodec.h"
 
 GST_DEBUG_CATEGORY (gstomx_debug);
 #define GST_CAT_DEFAULT gstomx_debug
@@ -3470,6 +3473,7 @@ static const GGetTypeFunction types[] = {
   gst_omx_amr_dec_get_type
 #ifdef HAVE_VP8
       , gst_omx_vp8_dec_get_type
+      , gst_omx_vp8_enc_get_type
 #endif
 #ifdef HAVE_THEORA
       , gst_omx_theora_dec_get_type
@@ -3480,6 +3484,11 @@ static const GGetTypeFunction types[] = {
 #ifdef HAVE_VP9
       , gst_omx_vp9_dec_get_type
 #endif
+#ifdef HAVE_DIVX
+      , gst_omx_divx_video_dec_get_type
+      , gst_omx_divx311_video_dec_get_type
+#endif
+
 };
 
 struct TypeOffest
