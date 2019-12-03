@@ -56,7 +56,7 @@ struct _GstOMXVideoDec
   /* < protected > */
   GstOMXComponent *dec;
   GstOMXPort *dec_in_port, *dec_out_port;
-  
+
   GstBufferPool *in_port_pool, *out_port_pool;
 
   /* < private > */
@@ -66,7 +66,7 @@ struct _GstOMXVideoDec
    * the first buffer */
   gboolean started;
    /* TRUE if the ports where disabled after being activated the first time. */
-  gboolean disabled;
+  gboolean disabled; /* protected by drain_lock */
 
   GstClockTime last_upstream_ts;
 
@@ -103,6 +103,7 @@ struct _GstOMXVideoDec
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
   GQuark omx_outbuf_quark;
 #endif
+  GList *outstanding_bufs;
 };
 
 struct _GstOMXVideoDecClass
