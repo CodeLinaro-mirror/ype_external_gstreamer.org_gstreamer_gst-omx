@@ -137,15 +137,20 @@ static void
 _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
 {
 
-  if (pOutBuf && pOutBuf->self && pOutBuf->self->dec) {
+  if (pOutBuf && pOutBuf->self && pOutBuf->self->dec && pOutBuf->self->dec_out_port) {
     gboolean port_actived;
-    GstOMXPort * port;
+    GstOMXPort *port;
+    GstOMXComponent *comp = pOutBuf->self->dec;
+    g_mutex_lock (&comp->lock);
     port = pOutBuf->self->dec_out_port;
 
-    g_mutex_lock (&port->comp->lock);
+    if (!port) {
+      g_mutex_unlock (&comp->lock);
+      goto ERR_OUT_BUF_DESTROY;
+    }
     port_actived =
         !port->flushing && !port->disabled_pending && port->port_def.bEnabled;
-    g_mutex_unlock (&port->comp->lock);
+    g_mutex_unlock (&comp->lock);
 
     /* better to have a valid timeout, otherwise get_state will
      * immediately return false when there is no msgs in the
@@ -170,6 +175,7 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
         g_cond_broadcast (&port1->comp->messages_cond);
       }
     }
+ERR_OUT_BUF_DESTROY:
     g_object_unref (pOutBuf->self);
   }
   g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
