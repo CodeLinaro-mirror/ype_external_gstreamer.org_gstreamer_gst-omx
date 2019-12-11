@@ -1070,7 +1070,9 @@ gst_omx_component_free (GstOMXComponent * comp)
       g_assert (port->buffers == NULL);
       g_assert (g_queue_get_length (&port->pending_buffers) == 0);
 
+      g_mutex_lock (&comp->lock);
       g_slice_free (GstOMXPort, port);
+      g_mutex_unlock (&comp->lock);
     }
     g_ptr_array_unref (comp->ports);
     comp->ports = NULL;
