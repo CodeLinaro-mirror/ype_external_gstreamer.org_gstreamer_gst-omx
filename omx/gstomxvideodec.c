@@ -67,6 +67,7 @@ typedef struct _GstVaInfo {
   gpointer data;
   gsize size;
   gint fd;
+  gboolean secure;
 } GstVaInfo;
 static GstBuffer * _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self);
 static void _gbm_buffer_destroy (gpointer data);
@@ -3741,15 +3742,16 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
 
   last_buffer = (GstOMXBuffer *) g_list_nth_data (self->outstanding_bufs, 0);
   pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
-                    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
-                    last_buffer->omx_buf->pPlatformPrivate)->entryList->entry;
-
-  data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE,
-                MAP_SHARED, pPMEMInfo->pmem_fd, pPMEMInfo->offset);
-  if (MAP_FAILED == data) {
-    GST_ERROR_OBJECT (self, "failed to map fd:%d size:%u for %s",
-        pPMEMInfo->pmem_fd, pPMEMInfo->size, g_strerror (errno));
-    goto map_fail;
+    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
+     last_buffer->omx_buf->pPlatformPrivate)->entryList->entry;
+  if (!self->secure) {
+    data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE,
+        MAP_SHARED, pPMEMInfo->pmem_fd, pPMEMInfo->offset);
+    if (MAP_FAILED == data) {
+      GST_ERROR_OBJECT (self, "failed to map fd:%d size:%u for %s",
+          pPMEMInfo->pmem_fd, pPMEMInfo->size, g_strerror (errno));
+      goto map_fail;
+    }
   }
 
   va_info = g_malloc (sizeof (GstVaInfo));
@@ -3757,17 +3759,34 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     GST_ERROR_OBJECT (self, "failed to alloc va_info");
     goto alloc_fail;
   }
-  va_info->data = data;
-  va_info->size = pPMEMInfo->size;
-  va_info->fd = dup (pPMEMInfo->pmem_fd);
-  buf = gst_buffer_new_wrapped_full (0, data,
-                pPMEMInfo->size, pPMEMInfo->offset,
-                pPMEMInfo->size, va_info, _gbm_buffer_destroy);
-  if (!buf) {
-    GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
-    goto creation_fail;
+  va_info->secure = self->secure;
+
+  if (self->secure) {
+    data = g_malloc(1);
+    va_info->size = 1;
+  } else {
+    va_info->size = pPMEMInfo->size;
   }
 
+  va_info->data = data;
+  va_info->fd = dup (pPMEMInfo->pmem_fd);
+  if (self->secure) {
+
+    buf = gst_buffer_new_wrapped_full (0, data,
+        1, 0, 1, va_info, _gbm_buffer_destroy);
+    if (!buf) {
+      GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
+      goto creation_fail;
+    }
+  } else {
+    buf = gst_buffer_new_wrapped_full (0, data,
+        pPMEMInfo->size, pPMEMInfo->offset,
+        pPMEMInfo->size, va_info, _gbm_buffer_destroy);
+    if (!buf) {
+      GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
+      goto creation_fail;
+    }
+  }
   gst_omx_port_get_port_definition (self->dec_out_port, &out_port_def);
   width = out_port_def.format.video.nFrameWidth;
   height = out_port_def.format.video.nFrameHeight;
@@ -3843,7 +3862,11 @@ _gbm_buffer_destroy (gpointer data)
   g_return_if_fail (data);
   va_info = (GstVaInfo *) data;
 
-  munmap (va_info->data, va_info->size);
+  if (!va_info->secure) {
+    munmap (va_info->data, va_info->size);
+  } else {
+    g_free (va_info->data);
+  }
   close (va_info->fd);
   g_free (va_info);
 }
