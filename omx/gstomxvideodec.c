@@ -112,11 +112,13 @@ enum
   PROP_INTERNAL_ENTROPY_BUFFERS,
   PROP_SECURE,
   PROP_DYNAMIC_INPUT_BUFFER,
+  PROP_SMOOTH_STREAMING,
 };
 
 #define GST_OMX_VIDEO_DEC_INTERNAL_ENTROPY_BUFFERS_DEFAULT (5)
 #define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT          (FALSE)
+#define GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT             (TRUE)
 
 
 /* class initialization */
@@ -329,6 +331,9 @@ gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     case PROP_DYNAMIC_INPUT_BUFFER:
       self->dynamic_input_buffer_mode = g_value_get_boolean (value);
       break;
+    case PROP_SMOOTH_STREAMING:
+      self->smooth_streaming_mode = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -352,6 +357,9 @@ gst_omx_video_dec_get_property (GObject * object, guint prop_id,
       break;
     case PROP_DYNAMIC_INPUT_BUFFER:
       g_value_set_boolean (value, self->dynamic_input_buffer_mode);
+      break;
+    case PROP_SMOOTH_STREAMING:
+      g_value_set_boolean (value, self->smooth_streaming_mode);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -393,6 +401,14 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
           "If enabled, the input buffer should be allocated outside of the gstomxvideodec,"
           "and pass the input buffer to gstomxvideodec",
           GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_SMOOTH_STREAMING,
+      g_param_spec_boolean ("smooth-streaming-mode", "Smooth streaming mode",
+          "If enabled, the omx will not reconfigure the output port when resolution changed, which will reduce the latency "
+          "of resolution change. Currently it only supports the hardware h.264/h.265/vp9 decoding",
+          GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -448,6 +464,7 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   self->outstanding_bufs = NULL;
   self->secure = GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT;
   self->dynamic_input_buffer_mode = GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT;
+  self->smooth_streaming_mode = GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT;
 }
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -655,6 +672,25 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
         (OMX_PTR)&sPortDef);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT(self, "Error GetParameter OMX_IndexParamPortDefinition PORT_INDEX_IN");
+    }
+  }
+
+  if (self->smooth_streaming_mode
+      && (0==strncmp(component_name, "OMX.qti.video.decoder", 21) || 0==strncmp(component_name, "OMX.qcom.video.decoder", 22))
+      && (strstr (component_name, "avc") || strstr(component_name, "hevc") || strstr(component_name, "vp9"))) {
+    GST_DEBUG_OBJECT (self, "Enable smooth streaming mode");
+    PrepareForAdaptivePlaybackParams srAdaptivePlaybackParams;
+    OMX_ERRORTYPE err;
+    GST_OMX_INIT_STRUCT(&srAdaptivePlaybackParams);
+    srAdaptivePlaybackParams.nPortIndex = self->dec_out_port->index;
+    srAdaptivePlaybackParams.bEnable = OMX_TRUE;
+    srAdaptivePlaybackParams.nMaxFrameWidth  = 1920;
+    srAdaptivePlaybackParams.nMaxFrameHeight = 1088;
+    err = gst_omx_component_set_parameter(self->dec,
+        (OMX_INDEXTYPE)OMX_QcomIndexParamVideoAdaptivePlaybackMode,
+        (OMX_PTR)&srAdaptivePlaybackParams);
+    if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT(self, "Error OMX_QcomIndexParamVideoAdaptivePlaybackMode");
     }
   }
 
@@ -1918,7 +1954,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
 
   if (!gst_pad_has_current_caps (GST_VIDEO_DECODER_SRC_PAD (self)) ||
       acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE ||
-	  acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
+         acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
     GstVideoCodecState *state;
     OMX_PARAM_PORTDEFINITIONTYPE port_def;
     GstVideoFormat format;

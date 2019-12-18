@@ -242,6 +242,15 @@ typedef struct EnableAndroidNativeBuffersParams {
     OMX_BOOL enable;
 } AllocateNativeHandleParams;
 
+typedef struct PrepareForAdaptivePlaybackParams {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;
+    OMX_BOOL bEnable;
+    OMX_U32 nMaxFrameWidth;
+    OMX_U32 nMaxFrameHeight;
+} PrepareForAdaptivePlaybackParams;
+
 typedef enum {
   /* Everything good and the buffer is valid */
   GST_OMX_ACQUIRE_BUFFER_OK = 0,

@@ -121,6 +121,7 @@ struct _GstOMXVideoDec
   GList *outstanding_bufs;
   gboolean secure;
   gboolean dynamic_input_buffer_mode;
+  gboolean smooth_streaming_mode;
 };
 
 struct _GstOMXVideoDecClass
