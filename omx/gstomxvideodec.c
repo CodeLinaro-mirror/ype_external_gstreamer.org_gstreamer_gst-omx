@@ -2982,16 +2982,23 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   /* Check if the caps change is a real format change or if only irrelevant
    * parts of the caps have changed or nothing at all.
    */
-  is_format_change |= port_def.format.video.nFrameWidth != info->width;
-  is_format_change |= port_def.format.video.nFrameHeight != info->height;
-  is_format_change |= (port_def.format.video.xFramerate == 0
-      && info->fps_n != 0)
-      || !gst_omx_video_is_equal_framerate_q16 (port_def.format.
-      video.xFramerate, framerate_q16);
-  is_format_change |= (self->codec_data != state->codec_data);
-  if (klass->is_format_change)
-    is_format_change |=
-        klass->is_format_change (self, self->dec_in_port, state);
+  /* There's no need to disable omx video dec, when the resolution changed.
+   * Since the OMX could handle this case in reconfig event. And the input
+   * buffer size is enough, no need to reconfigure the omx input port for
+   * hareware decoder.
+   */
+  if (!self->parent.hw_decoder) {
+    is_format_change |= port_def.format.video.nFrameWidth != info->width;
+    is_format_change |= port_def.format.video.nFrameHeight != info->height;
+    is_format_change |= (port_def.format.video.xFramerate == 0
+        && info->fps_n != 0)
+        || !gst_omx_video_is_equal_framerate_q16 (port_def.format.
+        video.xFramerate, framerate_q16);
+    is_format_change |= (self->codec_data != state->codec_data);
+    if (klass->is_format_change)
+      is_format_change |=
+          klass->is_format_change (self, self->dec_in_port, state);
+  }
 
   needs_disable =
       gst_omx_component_get_state (self->dec,
