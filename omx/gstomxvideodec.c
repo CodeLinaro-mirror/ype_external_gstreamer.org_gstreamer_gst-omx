@@ -119,6 +119,7 @@ enum
 #define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT             (TRUE)
+#define GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE        (5*1024*1024)
 
 
 /* class initialization */
@@ -672,6 +673,19 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
         (OMX_PTR)&sPortDef);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT(self, "Error GetParameter OMX_IndexParamPortDefinition PORT_INDEX_IN");
+    }
+  }
+  if (self->dynamic_input_buffer_mode) {
+    CustomInputBufSize sCustomInputBufSize;
+    OMX_ERRORTYPE err;
+    GST_OMX_INIT_STRUCT(&sCustomInputBufSize);
+    sCustomInputBufSize.nPortIndex  = self->dec_in_port->index;
+    sCustomInputBufSize.nBufferSize = GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE;
+    err = gst_omx_component_set_parameter(self->dec,
+        (OMX_INDEXTYPE)OMX_QcomIndexParamVideoCustomBufferSize,
+        (OMX_PTR)&sCustomInputBufSize);
+    if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT(self, "Error OMX_QcomIndexParamVideoCustomBufferSize");
     }
   }
 
@@ -3030,6 +3044,18 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   port_def.format.video.nFrameHeight = info->height;
   port_def.format.video.xFramerate = framerate_q16;
 
+  if (self->dynamic_input_buffer_mode) {
+#define FAKE_WIDTH  128
+#define FAKE_HEIGHT 128
+    port_def.format.video.nFrameWidth = FAKE_WIDTH;
+    port_def.format.video.nFrameHeight = FAKE_HEIGHT;
+    port_def.nBufferSize = GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE;
+    GST_DEBUG_OBJECT (self, "Updating ports definition");
+    if (gst_omx_port_update_port_definition (self->dec_in_port,
+            &port_def) != OMX_ErrorNone)
+      return FALSE;
+  }
+
   if (klass->cdata.hacks & GST_OMX_HACK_PASS_COLOR_FORMAT_TO_DECODER) {
     /* Let the decoder know the colar format of the encoded input stream.
      * It may use it to pre-allocate its internal buffers and so save time when
@@ -3064,6 +3090,10 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
 
   GST_DEBUG_OBJECT (self, "Setting inport port definition");
 
+  if (self->dynamic_input_buffer_mode) {
+    port_def.nBufferCountActual = port_def.nBufferCountActual + 4;
+    GST_DEBUG_OBJECT (self, "set input buf actual count:%d", port_def.nBufferCountActual);
+  }
   if (gst_omx_port_update_port_definition (self->dec_in_port,
           &port_def) != OMX_ErrorNone)
     return FALSE;

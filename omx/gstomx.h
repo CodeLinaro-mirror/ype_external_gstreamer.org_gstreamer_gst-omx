@@ -251,6 +251,13 @@ typedef struct PrepareForAdaptivePlaybackParams {
     OMX_U32 nMaxFrameHeight;
 } PrepareForAdaptivePlaybackParams;
 
+typedef struct CustomInputBufSize {
+  OMX_U32 nSize;
+  OMX_VERSIONTYPE nVersion;
+  OMX_U32 nPortIndex;
+  OMX_U32 nBufferSize;
+} CustomInputBufSize;
+
 typedef enum {
   /* Everything good and the buffer is valid */
   GST_OMX_ACQUIRE_BUFFER_OK = 0,
