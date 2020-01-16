@@ -528,6 +528,15 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
       klass->cdata.hacks);
   self->started = FALSE;
 
+  int len = strlen(component_name);
+  char* last_two = NULL;
+  if (len > 2) {
+    last_two = &component_name[len-2];
+    if ( (0==strncmp(component_name, "OMX.qti.video.decoder", 21) || 0==strncmp(component_name, "OMX.qc""om.video.decoder", 22)) && strcmp(last_two, "sw") ) {
+      self->parent.hw_decoder = TRUE;
+    }
+  }
+
   if (!self->dec)
     return FALSE;
 
