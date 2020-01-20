@@ -83,6 +83,16 @@ struct _GstOMXVideoEnc
   guint32 quant_i_frames;
   guint32 quant_p_frames;
   guint32 quant_b_frames;
+  guint32 init_quant_i_frames;
+  guint32 init_quant_p_frames;
+  guint32 init_quant_b_frames;
+  guint32 min_quant_i_frames;
+  guint32 min_quant_p_frames;
+  guint32 min_quant_b_frames;
+  guint32 max_quant_i_frames;
+  guint32 max_quant_p_frames;
+  guint32 max_quant_b_frames;
+
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   guint32 qp_mode;
   guint32 min_qp;
@@ -100,6 +110,15 @@ struct _GstOMXVideoEnc
   guint32 slice_size;
   gboolean dependent_slice;
   gint default_roi_quality;
+#endif
+
+  guint32 rotation;
+  guint32 mirror;
+  guint32 intra_refresh_mode;
+  guint32 intra_refresh_mbs;
+#ifdef _USE_TARGET_VPU554_
+  guint32 downscale_width;
+  guint32 downscale_height;
 #endif
 
   guint32 default_target_bitrate;

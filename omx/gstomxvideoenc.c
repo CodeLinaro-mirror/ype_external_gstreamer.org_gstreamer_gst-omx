@@ -59,6 +59,9 @@ gst_omx_video_enc_control_rate_get_type (void)
           "variable-skip-frames"},
       {OMX_Video_ControlRateConstantSkipFrames, "Constant Skip Frames",
           "constant-skip-frames"},
+      {QOMX_Video_ControlRateMaxBitrate, "MaxBitrate", "max-bitrate"},
+      {QOMX_Video_ControlRateMaxBitrateSkipFrames, "MaxBitrate Skip Frames",
+        "max-bitrate-skip-frames"},
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
       {OMX_ALG_Video_ControlRateLowLatency, "Low Latency", "low-latency"},
 #endif
@@ -67,6 +70,44 @@ gst_omx_video_enc_control_rate_get_type (void)
     };
 
     qtype = g_enum_register_static ("GstOMXVideoEncControlRate", values);
+  }
+  return qtype;
+}
+
+#define GST_TYPE_OMX_VIDEO_ENC_MIRROR (gst_omx_video_enc_mirror_get_type ())
+static GType
+gst_omx_video_enc_mirror_get_type (void)
+{
+  static GType qtype = 0;
+
+  if (qtype == 0) {
+    static const GEnumValue values[] = {
+      {OMX_MirrorNone, "None", "none"},
+      {OMX_MirrorVertical, "Vertical", "vertical"},
+      {OMX_MirrorHorizontal, "Horizontal", "horizontal"},
+      {OMX_MirrorBoth, "Both", "both"},
+      {0, NULL, NULL}
+    };
+
+    qtype = g_enum_register_static ("GstOMXVideoEncMirror", values);
+  }
+  return qtype;
+}
+
+#define GST_TYPE_OMX_VIDEO_ENC_INTRA_REFRESH_MODE (gst_omx_video_enc_intra_refresh_mode_get_type ())
+static GType
+gst_omx_video_enc_intra_refresh_mode_get_type (void)
+{
+  static GType qtype = 0;
+
+  if (qtype == 0) {
+    static const GEnumValue values[] = {
+      {OMX_VIDEO_IntraRefreshCyclic, "Cyclic", "cyclic"},
+      {0x7fffffff, "Component Default", "default"},
+      {0, NULL, NULL}
+    };
+
+    qtype = g_enum_register_static ("GstOMXVideoEncIntraRefreshMode", values);
   }
   return qtype;
 }
@@ -249,6 +290,15 @@ enum
   PROP_QUANT_I_FRAMES,
   PROP_QUANT_P_FRAMES,
   PROP_QUANT_B_FRAMES,
+  PROP_INIT_QUANT_I_FRAMES,
+  PROP_INIT_QUANT_P_FRAMES,
+  PROP_INIT_QUANT_B_FRAMES,
+  PROP_MIN_QUANT_I_FRAMES,
+  PROP_MAX_QUANT_I_FRAMES,
+  PROP_MIN_QUANT_P_FRAMES,
+  PROP_MAX_QUANT_P_FRAMES,
+  PROP_MIN_QUANT_B_FRAMES,
+  PROP_MAX_QUANT_B_FRAMES,
   PROP_QP_MODE,
   PROP_MIN_QP,
   PROP_MAX_QP,
@@ -265,6 +315,14 @@ enum
   PROP_SLICE_SIZE,
   PROP_DEPENDENT_SLICE,
   PROP_DEFAULT_ROI_QUALITY,
+  PROP_ROTATION,
+  PROP_MIRROR,
+  PROP_INTRA_REFRESH_MODE,
+  PROP_INTRA_REFRESH_MBS,
+#ifdef _USE_TARGET_VPU554_
+  PROP_DOWNSCALE_WIDTH,
+  PROP_DOWNSCALE_HEIGHT
+#endif
 };
 
 /* FIXME: Better defaults */
@@ -273,6 +331,16 @@ enum
 #define GST_OMX_VIDEO_ENC_QUANT_I_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_QUANT_P_FRAMES_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_QUANT_B_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_INIT_QUANT_I_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_INIT_QUANT_P_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_INIT_QUANT_B_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MIN_QUANT_I_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MAX_QUANT_I_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MIN_QUANT_P_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MAX_QUANT_P_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MIN_QUANT_B_FRAMES_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT (0xffffffff)
+
 #define GST_OMX_VIDEO_ENC_QP_MODE_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_MIN_QP_DEFAULT (10)
 #define GST_OMX_VIDEO_ENC_MAX_QP_DEFAULT (51)
@@ -289,6 +357,13 @@ enum
 #define GST_OMX_VIDEO_ENC_SLICE_SIZE_DEFAULT (0)
 #define GST_OMX_VIDEO_ENC_DEPENDENT_SLICE_DEFAULT (FALSE)
 #define GST_OMX_VIDEO_ENC_DEFAULT_ROI_QUALITY OMX_ALG_ROI_QUALITY_HIGH
+#define GST_OMX_VIDEO_ENC_ROTATION_DEFAULT (0)
+#define GST_OMX_VIDEO_ENC_MIRROR_DEFAULT (0)
+#define GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT (0x7fffffff)
+#ifdef _USE_TARGET_VPU554_
+#define GST_OMX_VIDEO_ENC_DOWNSCALE_WIDTH_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_DOWNSCALE_HEIGHT_DEFAULT (0xffffffff)
+#endif
 
 /* class initialization */
 #define do_init \
@@ -346,6 +421,69 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
       g_param_spec_uint ("quant-b-frames", "B-Frame Quantization",
           "Quantization parameter for B-frames (0xffffffff=component default)",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_QUANT_B_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INIT_QUANT_I_FRAMES,
+      g_param_spec_uint ("init-quant-i-frames", "Initial I-Frame Quantization",
+          "Initial Quantization parameter for I-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_INIT_QUANT_I_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INIT_QUANT_P_FRAMES,
+      g_param_spec_uint ("init-quant-p-frames", "Initial P-Frame Quantization",
+          "Initial Quantization parameter for P-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_INIT_QUANT_P_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INIT_QUANT_B_FRAMES,
+      g_param_spec_uint ("init-quant-b-frames", "Initial B-Frame Quantization",
+          "Initial Quantization parameter for B-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_INIT_QUANT_B_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MIN_QUANT_I_FRAMES,
+      g_param_spec_uint ("min-quant-i-frames", "I-Frame Min Quantization",
+          "Min Quantization parameter for I-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MIN_QUANT_I_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MAX_QUANT_I_FRAMES,
+      g_param_spec_uint ("max-quant-i-frames", "I-Frame Max Quantization",
+          "Max Quantization parameter for I-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MAX_QUANT_I_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MIN_QUANT_P_FRAMES,
+      g_param_spec_uint ("min-quant-p-frames", "P-Frame Min Quantization",
+          "Max Quantization parameter for P-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MIN_QUANT_P_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MAX_QUANT_P_FRAMES,
+      g_param_spec_uint ("max-quant-p-frames", "P-Frame Max Quantization",
+          "Max Quantization parameter for P-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MAX_QUANT_P_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MIN_QUANT_B_FRAMES,
+      g_param_spec_uint ("min-quant-b-frames", "B-Frame Min Quantization",
+          "Min Quantization parameter for B-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MIN_QUANT_B_FRAMES_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MAX_QUANT_B_FRAMES,
+      g_param_spec_uint ("max-quant-b-frames", "B-Frame Max Quantization",
+          "Max Quantization parameter for B-frames (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
@@ -473,6 +611,50 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           GST_OMX_VIDEO_ENC_DEFAULT_ROI_QUALITY,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 #endif
+  g_object_class_install_property (gobject_class, PROP_ROTATION,
+      g_param_spec_uint ("rotation", "Rotate the input frame",
+          "rotate (0=no rotation)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_ROTATION_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_MIRROR,
+      g_param_spec_enum ("mirror", "mirror the input frame",
+          "mirror (0=donot mirror)",
+          GST_TYPE_OMX_VIDEO_ENC_MIRROR,
+          GST_OMX_VIDEO_ENC_MIRROR_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INTRA_REFRESH_MODE,
+      g_param_spec_enum ("intra-refresh-mode", "Intra refresh mode",
+          "Intra refresh mode, only support cyclic mode on latest FW",
+          GST_TYPE_OMX_VIDEO_ENC_INTRA_REFRESH_MODE,
+          GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+  g_object_class_install_property (gobject_class, PROP_INTRA_REFRESH_MBS,
+      g_param_spec_uint ("intra-refresh-mbs", "Intra refresh mbs",
+          "Number of consecutive macroblocks to be coded as intra, the number will be 4-aligned",
+          0, G_MAXUINT, 0,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
+#ifdef _USE_TARGET_VPU554_
+  g_object_class_install_property (gobject_class, PROP_DOWNSCALE_WIDTH,
+      g_param_spec_uint ("downscale-width", "downscale width",
+          "downscale_width (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_DOWNSCALE_WIDTH_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+  g_object_class_install_property (gobject_class, PROP_DOWNSCALE_HEIGHT,
+      g_param_spec_uint ("downscale-height", "downscale height",
+          "downscale_height (0xffffffff=component default)",
+          0, G_MAXUINT, GST_OMX_VIDEO_ENC_DOWNSCALE_HEIGHT_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+#endif
 
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
@@ -509,6 +691,16 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->quant_i_frames = GST_OMX_VIDEO_ENC_QUANT_I_FRAMES_DEFAULT;
   self->quant_p_frames = GST_OMX_VIDEO_ENC_QUANT_P_FRAMES_DEFAULT;
   self->quant_b_frames = GST_OMX_VIDEO_ENC_QUANT_B_FRAMES_DEFAULT;
+  self->init_quant_i_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_I_FRAMES_DEFAULT;
+  self->init_quant_p_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_P_FRAMES_DEFAULT;
+  self->init_quant_b_frames = GST_OMX_VIDEO_ENC_INIT_QUANT_B_FRAMES_DEFAULT;
+  self->min_quant_i_frames = GST_OMX_VIDEO_ENC_MIN_QUANT_I_FRAMES_DEFAULT;
+  self->min_quant_p_frames = GST_OMX_VIDEO_ENC_MIN_QUANT_P_FRAMES_DEFAULT;
+  self->min_quant_b_frames = GST_OMX_VIDEO_ENC_MIN_QUANT_B_FRAMES_DEFAULT;
+  self->max_quant_i_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_I_FRAMES_DEFAULT;
+  self->max_quant_p_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_P_FRAMES_DEFAULT;
+  self->max_quant_b_frames = GST_OMX_VIDEO_ENC_MAX_QUANT_B_FRAMES_DEFAULT;
+
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   self->qp_mode = GST_OMX_VIDEO_ENC_QP_MODE_DEFAULT;
   self->min_qp = GST_OMX_VIDEO_ENC_MIN_QP_DEFAULT;
@@ -529,6 +721,14 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
 #endif
 
   self->default_target_bitrate = GST_OMX_PROP_OMX_DEFAULT;
+  self->rotation = GST_OMX_VIDEO_ENC_ROTATION_DEFAULT;
+  self->mirror = GST_OMX_VIDEO_ENC_MIRROR_DEFAULT;
+  self->intra_refresh_mode = GST_OMX_VIDEO_ENC_INTRA_REFRESH_MODE_DEFAULT;
+  self->intra_refresh_mbs = 0;
+#ifdef _USE_TARGET_VPU554_
+  self->downscale_width = GST_OMX_VIDEO_ENC_DOWNSCALE_WIDTH_DEFAULT;
+  self->downscale_height = GST_OMX_VIDEO_ENC_DOWNSCALE_HEIGHT_DEFAULT;
+#endif
 
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
@@ -920,6 +1120,179 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
 
       }
     }
+    if (self->init_quant_i_frames != 0xffffffff ||
+        self->init_quant_p_frames != 0xffffffff ||
+        self->init_quant_b_frames != 0xffffffff) {
+      QOMX_EXTNINDEX_VIDEO_INITIALQP initQP;
+
+      GST_OMX_INIT_STRUCT (&initQP);
+      initQP.nPortIndex = self->enc_out_port->index;
+
+      err = gst_omx_component_get_parameter (self->enc,
+          (OMX_INDEXTYPE)QOMX_IndexParamVideoInitialQp, &initQP);
+
+      if (err == OMX_ErrorNone) {
+
+        if (self->init_quant_i_frames != 0xffffffff)
+          initQP.nQpI = self->init_quant_i_frames;
+        if (self->init_quant_p_frames != 0xffffffff)
+          initQP.nQpP = self->init_quant_p_frames;
+        if (self->init_quant_b_frames != 0xffffffff)
+          initQP.nQpB = self->init_quant_b_frames;
+
+        initQP.bEnableInitQp = 1;
+
+        err =
+            gst_omx_component_set_parameter (self->enc,
+            (OMX_INDEXTYPE)QOMX_IndexParamVideoInitialQp, &initQP);
+        if (err == OMX_ErrorUnsupportedIndex) {
+          GST_WARNING_OBJECT (self,
+              "Setting initial quantization parameters not supported by the component");
+        } else if (err == OMX_ErrorUnsupportedSetting) {
+          GST_WARNING_OBJECT (self,
+              "Setting initial quantization parameters %u %u %u not supported by the component",
+              self->init_quant_i_frames, self->init_quant_p_frames, self->init_quant_b_frames);
+        } else if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set initial quantization parameters: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+          return FALSE;
+        }
+      } else {
+        GST_ERROR_OBJECT (self,
+            "Failed to get initial quantization parameters: %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      }
+    }
+
+    if (self->min_quant_i_frames != 0xffffffff || self->min_quant_p_frames != 0xffffffff || self->min_quant_b_frames != 0xffffffff ||
+        self->max_quant_i_frames != 0xffffffff || self->max_quant_p_frames != 0xffffffff || self->max_quant_b_frames != 0xffffffff) {
+      OMX_QCOM_VIDEO_PARAM_IPB_QPRANGETYPE QPRanges;
+      GST_OMX_INIT_STRUCT (&QPRanges);
+      QPRanges.nPortIndex = self->enc_out_port->index;
+      err = gst_omx_component_get_parameter (self->enc, (OMX_INDEXTYPE)OMX_QcomIndexParamVideoIPBQPRange, &QPRanges);
+      if (err == OMX_ErrorNone) {
+        GST_DEBUG_OBJECT (self, "Got QP range, I %d-%d, P %d-%d, B %d-%d, will change qp range based on it", QPRanges.minIQP, QPRanges.maxIQP, QPRanges.minPQP, QPRanges.maxPQP, QPRanges.minBQP, QPRanges.maxBQP);
+        if (self->min_quant_i_frames != 0xffffffff)
+          QPRanges.minIQP = self->min_quant_i_frames;
+        if (self->min_quant_p_frames != 0xffffffff)
+          QPRanges.minPQP = self->min_quant_p_frames;
+        if (self->min_quant_b_frames != 0xffffffff)
+          QPRanges.minBQP = self->min_quant_b_frames;
+        if (self->max_quant_i_frames != 0xffffffff)
+          QPRanges.maxIQP = self->max_quant_i_frames;
+        if (self->max_quant_p_frames != 0xffffffff)
+          QPRanges.maxPQP = self->max_quant_p_frames;
+        if (self->max_quant_b_frames != 0xffffffff)
+          QPRanges.maxBQP = self->max_quant_b_frames;
+
+        if (QPRanges.minIQP > QPRanges.maxIQP || QPRanges.minPQP > QPRanges.maxPQP || QPRanges.minBQP > QPRanges.maxBQP) {
+          //If user only set min QP, it probably bigger than default max QP, user should set a bigger max QP. The same for max QP.
+          GST_ERROR_OBJECT (self, "QP range not reasonable, I %d-%d, P %d-%d, B %d-%d", QPRanges.minIQP, QPRanges.maxIQP, QPRanges.minPQP, QPRanges.maxPQP, QPRanges.minBQP, QPRanges.maxBQP);
+          return FALSE;
+        }
+
+        err = gst_omx_component_set_parameter (self->enc,
+              (OMX_INDEXTYPE)OMX_QcomIndexParamVideoIPBQPRange, &QPRanges);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self, "Failed to set I/P/B QP range parameters: %s (0x%08x)", gst_omx_error_to_string (err), err);
+          return FALSE;
+        }
+      } else {
+        GST_ERROR_OBJECT (self, "Failed to get I/P/B QP range parameters: %s (0x%08x)", gst_omx_error_to_string (err), err);
+      }
+    }
+
+    if (self->rotation) {
+      OMX_CONFIG_ROTATIONTYPE framerotate;
+      GST_OMX_INIT_STRUCT (&framerotate);
+      if (self->enc) {
+        OMX_ERRORTYPE err;
+        framerotate.nPortIndex = self->enc_out_port->index;
+        framerotate.nRotation = (OMX_S32)self->rotation;
+        err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonRotate, (OMX_PTR)&framerotate);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set rotation parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        } else {
+          GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
+        }
+      }
+    }
+
+    if (self->mirror) {
+      OMX_CONFIG_MIRRORTYPE framemirror;
+      GST_OMX_INIT_STRUCT (&framemirror);
+      if (self->enc) {
+        OMX_ERRORTYPE err;
+        framemirror.nPortIndex = self->enc_out_port->index;
+        framemirror.eMirror = (OMX_MIRRORTYPE)self->mirror;
+        err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonMirror, (OMX_PTR)&framemirror);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set mirror parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        } else {
+          GST_INFO_OBJECT(self, "set mirror:%d", self->mirror);
+        }
+      }
+    }
+
+    if (self->intra_refresh_mode != 0x7fffffff && self->intra_refresh_mbs != 0) {
+      OMX_VIDEO_PARAM_INTRAREFRESHTYPE intra_refresh;
+      GST_OMX_INIT_STRUCT (&intra_refresh);
+      err = gst_omx_component_get_parameter (self->enc, (OMX_INDEXTYPE)OMX_IndexParamVideoIntraRefresh, &intra_refresh);
+
+      if (err == OMX_ErrorNone) {
+        GST_INFO_OBJECT (self, "get intra refresh:%d mbs:%d", intra_refresh.eRefreshMode, intra_refresh.nCirMBs);
+
+        intra_refresh.nPortIndex = self->enc_out_port->index;
+        intra_refresh.eRefreshMode = (OMX_VIDEO_INTRAREFRESHTYPE)self->intra_refresh_mode;
+        intra_refresh.nCirMBs = self->intra_refresh_mbs;
+        err = gst_omx_component_set_parameter (self->enc, (OMX_INDEXTYPE)OMX_IndexParamVideoIntraRefresh, &intra_refresh);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set intra refresh parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+          return FALSE;
+        } else {
+          GST_INFO_OBJECT (self, "set intra refresh:%d mbs:%d", self->intra_refresh_mode, self->intra_refresh_mbs);
+        }
+      } else {
+          GST_ERROR_OBJECT (self,
+            "Failed to get intra refresh parameter: %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      }
+    }
+
+#ifdef _USE_TARGET_VPU554_
+    if (self->downscale_width != 0xffffffff && self->downscale_height != 0xffffffff) {
+      QOMX_INDEXDOWNSCALAR downscalar_params;
+      GST_OMX_INIT_STRUCT(&downscalar_params);
+      if (self->enc) {
+        downscalar_params.nPortIndex = self->enc_out_port->index;
+        err = gst_omx_component_get_parameter(self->enc, (OMX_INDEXTYPE)OMX_QcomIndexParamVideoDownScalar,(OMX_PTR)&downscalar_params);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to get downscaleparameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        }
+        downscalar_params.bEnable = OMX_TRUE;
+        downscalar_params.nOutputWidth = self->downscale_width;
+        downscalar_params.nOutputHeight = self->downscale_height;
+        err = gst_omx_component_set_parameter(self->enc, (OMX_INDEXTYPE)OMX_QcomIndexParamVideoDownScalar,(OMX_PTR)&downscalar_params);
+        if (err != OMX_ErrorNone) {
+          GST_ERROR_OBJECT (self,
+              "Failed to set downscale parameter: %s (0x%08x)",
+              gst_omx_error_to_string (err), err);
+        } else {
+          GST_INFO_OBJECT(self, "set downscale width height :%d %d", self->downscale_width,self->downscale_height);
+        }
+      }
+    }
+#endif
+
   }
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   if (!set_zynqultrascaleplus_props (self))
@@ -1038,6 +1411,34 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
     case PROP_QUANT_B_FRAMES:
       self->quant_b_frames = g_value_get_uint (value);
       break;
+    case PROP_INIT_QUANT_I_FRAMES:
+      self->init_quant_i_frames = g_value_get_uint (value);
+      break;
+    case PROP_INIT_QUANT_P_FRAMES:
+      self->init_quant_p_frames = g_value_get_uint (value);
+      break;
+    case PROP_INIT_QUANT_B_FRAMES:
+      self->init_quant_b_frames = g_value_get_uint (value);
+      break;
+    case PROP_MIN_QUANT_I_FRAMES:
+      self->min_quant_i_frames = g_value_get_uint (value);
+      break;
+    case PROP_MIN_QUANT_P_FRAMES:
+      self->min_quant_p_frames = g_value_get_uint (value);
+      break;
+    case PROP_MIN_QUANT_B_FRAMES:
+      self->min_quant_b_frames = g_value_get_uint (value);
+      break;
+    case PROP_MAX_QUANT_I_FRAMES:
+      self->max_quant_i_frames = g_value_get_uint (value);
+      break;
+    case PROP_MAX_QUANT_P_FRAMES:
+      self->max_quant_p_frames = g_value_get_uint (value);
+      break;
+    case PROP_MAX_QUANT_B_FRAMES:
+      self->max_quant_b_frames = g_value_get_uint (value);
+      break;
+
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
     case PROP_QP_MODE:
       self->qp_mode = g_value_get_enum (value);
@@ -1088,6 +1489,29 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       self->default_roi_quality = g_value_get_enum (value);
       break;
 #endif
+
+    case PROP_ROTATION:
+      self->rotation = g_value_get_uint (value);
+      GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
+      break;
+    case PROP_MIRROR:
+      self->mirror = g_value_get_enum (value);
+      GST_INFO_OBJECT(self, "set mirror:%d", self->mirror);
+      break;
+    case PROP_INTRA_REFRESH_MODE:
+      self->intra_refresh_mode = g_value_get_enum (value);
+      break;
+    case PROP_INTRA_REFRESH_MBS:
+      self->intra_refresh_mbs = g_value_get_uint (value);
+      break;
+#ifdef _USE_TARGET_VPU554_
+    case PROP_DOWNSCALE_WIDTH:
+      self->downscale_width= g_value_get_uint (value);
+      break;
+    case PROP_DOWNSCALE_HEIGHT:
+      self->downscale_height = g_value_get_uint (value);
+      break;
+#endif
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -1118,6 +1542,34 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
     case PROP_QUANT_B_FRAMES:
       g_value_set_uint (value, self->quant_b_frames);
       break;
+    case PROP_INIT_QUANT_I_FRAMES:
+      g_value_set_uint (value, self->init_quant_i_frames);
+      break;
+    case PROP_INIT_QUANT_P_FRAMES:
+      g_value_set_uint (value, self->init_quant_p_frames);
+      break;
+    case PROP_INIT_QUANT_B_FRAMES:
+      g_value_set_uint (value, self->init_quant_b_frames);
+      break;
+    case PROP_MIN_QUANT_I_FRAMES:
+      g_value_set_uint (value, self->min_quant_i_frames);
+      break;
+    case PROP_MIN_QUANT_P_FRAMES:
+      g_value_set_uint (value, self->min_quant_p_frames);
+      break;
+    case PROP_MIN_QUANT_B_FRAMES:
+      g_value_set_uint (value, self->min_quant_b_frames);
+      break;
+    case PROP_MAX_QUANT_I_FRAMES:
+      g_value_set_uint (value, self->max_quant_i_frames);
+      break;
+    case PROP_MAX_QUANT_P_FRAMES:
+      g_value_set_uint (value, self->max_quant_p_frames);
+      break;
+    case PROP_MAX_QUANT_B_FRAMES:
+      g_value_set_uint (value, self->max_quant_b_frames);
+      break;
+
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
     case PROP_QP_MODE:
       g_value_set_enum (value, self->qp_mode);
@@ -1166,6 +1618,27 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       break;
     case PROP_DEFAULT_ROI_QUALITY:
       g_value_set_enum (value, self->default_roi_quality);
+      break;
+#endif
+
+    case PROP_ROTATION:
+      g_value_set_uint (value, self->rotation);
+      break;
+    case PROP_MIRROR:
+      g_value_set_enum (value, self->mirror);
+      break;
+    case PROP_INTRA_REFRESH_MODE:
+      g_value_set_enum (value, self->intra_refresh_mode);
+      break;
+    case PROP_INTRA_REFRESH_MBS:
+      g_value_set_uint (value, self->intra_refresh_mbs);
+      break;
+#ifdef _USE_TARGET_VPU554_
+    case PROP_DOWNSCALE_WIDTH:
+      g_value_set_uint(value,self->downscale_width);
+      break;
+    case PROP_DOWNSCALE_HEIGHT:
+      g_value_set_uint(value,self->downscale_height);
       break;
 #endif
     default:
@@ -1895,6 +2368,13 @@ gst_omx_video_enc_configure_input_buffer (GstOMXVideoEnc * self,
           port_def.format.video.nFrameWidth,
           port_def.format.video.nFrameHeight);
       break;
+#if _ENABLE_ENCODER_HEIC_
+    case QOMX_COLOR_FormatYUV420PackedSemiPlanar512m:
+      port_def.nBufferSize = VENUS_BUFFER_SIZE(COLOR_FMT_NV12_512,
+          port_def.format.video.nFrameWidth,
+          port_def.format.video.nFrameHeight);
+    break;
+#endif
     default:
       GST_ERROR_OBJECT (self, "Unsupported port format %x",
           port_def.format.video.eColorFormat);
@@ -2234,6 +2714,35 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
   GST_DEBUG_OBJECT (self, "Setting new format %s",
       gst_video_format_to_string (info->finfo->format));
 
+  // If framerate changed during Executing state set new framerate through
+  // OMX_SetConfig
+  if (gst_omx_component_get_state (self->enc,
+      GST_CLOCK_TIME_NONE) == OMX_StateExecuting && self->input_state) {
+    GstVideoCodecState *prevState = self->input_state;
+    GstVideoInfo *prevInfo = &prevState->info;
+
+    if (prevInfo->fps_n != info->fps_n ||
+            prevInfo->fps_d != info->fps_d) {
+      GST_DEBUG_OBJECT (self, "Frame rate changed from %u to %u",
+              prevInfo->fps_n, info->fps_n);
+      OMX_CONFIG_FRAMERATETYPE enc_framerate;
+      OMX_ERRORTYPE err;
+
+      gst_omx_video_enc_flush (encoder);
+
+      GST_OMX_INIT_STRUCT (&enc_framerate);
+      enc_framerate.nPortIndex = self->enc_out_port->index;
+      FractionToQ16(enc_framerate.xEncodeFramerate, (int) (info->fps_n * 2), 2);
+      err =
+         gst_omx_component_set_config (self->enc,
+         OMX_IndexConfigVideoFramerate, &enc_framerate);
+      GST_DEBUG_OBJECT (self, " Setting Video fps with err: %s (0x%08x)",
+          gst_omx_error_to_string (err), err);
+
+      return TRUE;
+    }
+  }
+
   gst_omx_port_get_port_definition (self->enc_in_port, &port_def);
 
   needs_disable =
@@ -2268,6 +2777,11 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       case GST_VIDEO_FORMAT_NV12:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
         break;
+#if _ENABLE_ENCODER_HEIC_
+      case GST_VIDEO_FORMAT_NV12_512:
+        port_def.format.video.eColorFormat = QOMX_COLOR_FormatYUV420PackedSemiPlanar512m;
+        break;
+#endif
       case GST_VIDEO_FORMAT_NV12_UBWC:
         port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
         break;
@@ -2699,6 +3213,9 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       ret = TRUE;
       break;
     }
+#if _ENABLE_ENCODER_HEIC_
+    case GST_VIDEO_FORMAT_NV12_512:
+#endif
     case GST_VIDEO_FORMAT_RGBA_UBWC:
     case GST_VIDEO_FORMAT_NV12_UBWC:
     {
