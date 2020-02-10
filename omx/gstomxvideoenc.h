@@ -121,6 +121,10 @@ struct _GstOMXVideoEnc
   guint32 intra_refresh_mbs;
   guint32 downscale_width;
   guint32 downscale_height;
+  guint32 crop_left;
+  guint32 crop_top;
+  guint32 crop_width;
+  guint32 crop_height;
 
   guint32 default_target_bitrate;
 
