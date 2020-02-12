@@ -2224,6 +2224,22 @@ retry:
     goto done;
   }
 
+  if (port->port_def.eDir == OMX_DirOutput &&
+      port->rect_changed == TRUE) {
+    if (port->pending_bufs_before_rect_change > 0) {
+      GST_DEBUG_OBJECT (comp->parent, "%s output port %u has rect change"
+          "pending buffer", comp->name, port->index);
+      _buf = g_queue_pop_head (&port->pending_buffers);
+
+      port->pending_bufs_before_rect_change--;
+      ret = GST_OMX_ACQUIRE_BUFFER_OK;
+      goto done;
+    }
+    port->rect_changed = FALSE;
+    ret = GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED;
+    goto done;
+  }
+
   if (port->port_def.eDir == OMX_DirOutput && port->eos) {
     if (!g_queue_is_empty (&port->pending_buffers)) {
       GST_DEBUG_OBJECT (comp->parent, "%s output port %u is EOS but has "
@@ -2250,21 +2266,6 @@ retry:
     }
   }
 
-  if (port->port_def.eDir == OMX_DirOutput &&
-      port->rect_changed == TRUE) {
-    if (port->pending_bufs_before_rect_change > 0) {
-      GST_DEBUG_OBJECT (comp->parent, "%s output port %u has rect change"
-          "pending buffer", comp->name, port->index);
-      _buf = g_queue_pop_head (&port->pending_buffers);
-
-      port->pending_bufs_before_rect_change--;
-      ret = GST_OMX_ACQUIRE_BUFFER_OK;
-      goto done;
-    }
-    port->rect_changed = FALSE;
-    ret = GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED;
-    goto done;
-  }
   /*
    * At this point we have no error or flushing/eos port
    * and a properly configured port.
