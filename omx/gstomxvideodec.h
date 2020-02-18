@@ -104,6 +104,9 @@ struct _GstOMXVideoDec
   GQuark omx_outbuf_quark;
 #endif
   GList *outstanding_bufs;
+  gint width;
+  gint height;
+  gboolean video_info_changed;
 };
 
 struct _GstOMXVideoDecClass
