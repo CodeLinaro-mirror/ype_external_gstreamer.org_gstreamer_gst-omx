@@ -238,9 +238,25 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
     gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (out_buf),
       dec->omx_outbuf_quark, pOutBuf, _omx_out_buffer_destroy);
 
-    GST_BUFFER_PTS (out_buf) =
-      gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
-        OMX_TICKS_PER_SECOND);
+    if ((dec->width != vinfo->width) || (dec->height != vinfo->height)) {
+
+      GST_DEBUG_OBJECT (dec, "resolution changed width:%d->%d height:%d->%d", dec->width, vinfo->width, dec->height, vinfo->height);
+      if (dec->width != 0 || dec->height != 0) {
+        GST_BUFFER_PTS (out_buf) = GST_CLOCK_TIME_NONE;
+        dec->video_info_changed = TRUE;
+      } else {
+        GST_BUFFER_PTS (out_buf) =
+        gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
+          OMX_TICKS_PER_SECOND);
+      }
+
+      dec->width = vinfo->width;
+      dec->height = vinfo->height;
+    } else {
+      GST_BUFFER_PTS (out_buf) =
+        gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
+          OMX_TICKS_PER_SECOND);
+    }
 
     if (pBuffer->omx_buf->nTickCount != 0)
       GST_BUFFER_DURATION (out_buf) =
@@ -395,6 +411,9 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
   self->outstanding_bufs = NULL;
+  self->width = 0;
+  self->height = 0;
+  self->video_info_changed = FALSE;
 }
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -2027,10 +2046,15 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         frame->output_buffer = _omx_out_buffer_create (self, buf);
 
         buf = NULL;
-
-        flow_ret =
-          gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
-
+        if (!GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
+          frame->output_buffer = gst_buffer_ref (frame->output_buffer);
+          self->video_info_changed = FALSE;
+          flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), frame->output_buffer);
+          gst_video_decoder_release_frame (GST_VIDEO_DECODER (self), frame);
+        } else {
+          flow_ret =
+            gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
+        }
         frame = NULL;
       }
 
