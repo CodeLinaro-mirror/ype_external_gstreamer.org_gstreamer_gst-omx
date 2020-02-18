@@ -122,6 +122,9 @@ struct _GstOMXVideoDec
   gboolean secure;
   gboolean dynamic_input_buffer_mode;
   gboolean smooth_streaming_mode;
+  gint width;
+  gint height;
+  gboolean video_info_changed;
 };
 
 struct _GstOMXVideoDecClass
