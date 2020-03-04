@@ -215,10 +215,15 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   pOutBuf = g_slice_new (OMX_DECODER_OUT_BUFFER);
 
   if (dec->secure) {
-    /* Use the fake size for secure decode case, since the secure
-     * omx output buffer couldn't be mapped later
+    /* Use the omx buffer header size for secure decode case other than the real buffer size,
+     * attach the "omx buffer header" structure's memory to the output gstbuffer,
+     * since the secure omx real output buffer couldn't be mapped later.
+     * And it will avoid the reallocation of wayland buffer for every gstbuffer.
      */
-    out_buf = gst_buffer_new_allocate (NULL, 1, NULL);
+    out_buf = gst_buffer_new_wrapped_full (0,
+                (gpointer) pBuffer->omx_buf,
+                sizeof(OMX_BUFFERHEADERTYPE), 0,
+                sizeof(OMX_BUFFERHEADERTYPE), NULL, NULL);
   } else {
     out_buf = gst_buffer_new_wrapped_full (0,
                 (gpointer) pBuffer->omx_buf->pBuffer,
