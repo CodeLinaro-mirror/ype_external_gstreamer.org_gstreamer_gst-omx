@@ -188,24 +188,15 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
    * as the allocator for the memory for simplicity, Otherwise we
    * need a h/w related allocator and wrap the memory allocated
    * from it as gstmemory.
-   * For NV12_UBWC, since it cannot be parsed by s/w, so ensure
-   * the size is same as maxsize for we won't set videometa
-   * for it later.
    */
   state =
     gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
   vinfo = &state->info;
 
-  if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC)
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf->pBuffer,
-                pBuffer->omx_buf->nAllocLen, 0,
-                pBuffer->omx_buf->nAllocLen, NULL, NULL);
-  else
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf->pBuffer,
-                pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
-                pBuffer->omx_buf->nFilledLen, NULL, NULL);
+  out_buf = gst_buffer_new_wrapped_full (0,
+              (gpointer) pBuffer->omx_buf->pBuffer,
+              pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
+              pBuffer->omx_buf->nFilledLen, NULL, NULL);
 
   if (out_buf) {
     gsize offsets[GST_VIDEO_MAX_PLANES];
