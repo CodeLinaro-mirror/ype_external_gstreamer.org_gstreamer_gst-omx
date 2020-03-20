@@ -415,6 +415,10 @@ struct _GstOMXComponent {
   OMX_ERRORTYPE last_error;
 
   GList *pending_reconfigure_outports;
+  GMutex flush_start_lock;
+  GCond flush_start_cond;
+  gboolean reconfiging;
+  gboolean flush_starting;
 };
 
 struct _GstOMXBuffer {
