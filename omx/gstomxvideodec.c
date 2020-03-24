@@ -208,7 +208,8 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
    */
   state =
     gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
-  vinfo = &state->info;
+  if (state)
+    vinfo = &state->info;
 
   if (dec->secure) {
     /* Use the omx buffer header size for secure decode case other than the real buffer size,
