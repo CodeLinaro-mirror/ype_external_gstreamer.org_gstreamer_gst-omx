@@ -67,7 +67,6 @@ typedef struct _GstVaInfo {
   gpointer data;
   gsize size;
   gint fd;
-  gboolean secure;
 } GstVaInfo;
 static GstBuffer * _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self);
 static void _gbm_buffer_destroy (gpointer data);
@@ -95,8 +94,6 @@ static gboolean gst_omx_video_dec_decide_allocation (GstVideoDecoder * bdec,
     GstQuery * query);
 static gboolean gst_omx_video_dec_propose_allocation (GstVideoDecoder * bdec,
     GstQuery * query);
-static gboolean gst_omx_video_dec_sink_event (GstVideoDecoder * bdec,
-    GstEvent * event);
 
 static GstFlowReturn gst_omx_video_dec_drain (GstVideoDecoder * decoder);
 
@@ -112,17 +109,9 @@ enum
 {
   PROP_0,
   PROP_INTERNAL_ENTROPY_BUFFERS,
-  PROP_SECURE,
-  PROP_DYNAMIC_INPUT_BUFFER,
-  PROP_SMOOTH_STREAMING,
 };
 
 #define GST_OMX_VIDEO_DEC_INTERNAL_ENTROPY_BUFFERS_DEFAULT (5)
-#define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
-#define GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT          (FALSE)
-#define GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT             (TRUE)
-#define GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE        (5*1024*1024)
-
 
 /* class initialization */
 
@@ -145,20 +134,15 @@ static void
 _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
 {
 
-  if (pOutBuf && pOutBuf->self && pOutBuf->self->dec && pOutBuf->self->dec_out_port) {
+  if (pOutBuf && pOutBuf->self && pOutBuf->self->dec) {
     gboolean port_actived;
-    GstOMXPort *port;
-    GstOMXComponent *comp = pOutBuf->self->dec;
-    g_mutex_lock (&comp->lock);
+    GstOMXPort * port;
     port = pOutBuf->self->dec_out_port;
 
-    if (!port) {
-      g_mutex_unlock (&comp->lock);
-      goto ERR;
-    }
+    g_mutex_lock (&port->comp->lock);
     port_actived =
         !port->flushing && !port->disabled_pending && port->port_def.bEnabled;
-    g_mutex_unlock (&comp->lock);
+    g_mutex_unlock (&port->comp->lock);
 
     /* better to have a valid timeout, otherwise get_state will
      * immediately return false when there is no msgs in the
@@ -183,7 +167,6 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
         g_cond_broadcast (&port1->comp->messages_cond);
       }
     }
-    ERR:
     g_object_unref (pOutBuf->self);
   }
   g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
@@ -211,22 +194,10 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   if (state)
     vinfo = &state->info;
 
-  if (dec->secure) {
-    /* Use the omx buffer header size for secure decode case other than the real buffer size,
-     * attach the "omx buffer header" structure's memory to the output gstbuffer,
-     * since the secure omx real output buffer couldn't be mapped later.
-     * And it will avoid the reallocation of wayland buffer for every gstbuffer.
-     */
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf,
-                sizeof(OMX_BUFFERHEADERTYPE), 0,
-                sizeof(OMX_BUFFERHEADERTYPE), NULL, NULL);
-  } else {
-    out_buf = gst_buffer_new_wrapped_full (0,
-                (gpointer) pBuffer->omx_buf->pBuffer,
-                pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
-                pBuffer->omx_buf->nFilledLen, NULL, NULL);
-  }
+  out_buf = gst_buffer_new_wrapped_full (0,
+              (gpointer) pBuffer->omx_buf->pBuffer,
+              pBuffer->omx_buf->nAllocLen, pBuffer->omx_buf->nOffset,
+              pBuffer->omx_buf->nFilledLen, NULL, NULL);
 
   if (out_buf) {
     gsize offsets[GST_VIDEO_MAX_PLANES];
@@ -333,7 +304,9 @@ static void
 gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     const GValue * value, GParamSpec * pspec)
 {
+#ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (object);
+#endif
 
   switch (prop_id) {
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -341,15 +314,6 @@ gst_omx_video_dec_set_property (GObject * object, guint prop_id,
       self->internal_entropy_buffers = g_value_get_uint (value);
       break;
 #endif
-    case PROP_SECURE:
-      self->secure = g_value_get_boolean (value);
-      break;
-    case PROP_DYNAMIC_INPUT_BUFFER:
-      self->dynamic_input_buffer_mode = g_value_get_boolean (value);
-      break;
-    case PROP_SMOOTH_STREAMING:
-      self->smooth_streaming_mode = g_value_get_boolean (value);
-      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -360,7 +324,9 @@ static void
 gst_omx_video_dec_get_property (GObject * object, guint prop_id,
     GValue * value, GParamSpec * pspec)
 {
+#ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (object);
+#endif
 
   switch (prop_id) {
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -368,15 +334,6 @@ gst_omx_video_dec_get_property (GObject * object, guint prop_id,
       g_value_set_uint (value, self->internal_entropy_buffers);
       break;
 #endif
-    case PROP_SECURE:
-      g_value_set_boolean (value, self->secure);
-      break;
-    case PROP_DYNAMIC_INPUT_BUFFER:
-      g_value_set_boolean (value, self->dynamic_input_buffer_mode);
-      break;
-    case PROP_SMOOTH_STREAMING:
-      g_value_set_boolean (value, self->smooth_streaming_mode);
-      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -404,29 +361,6 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 #endif
-  g_object_class_install_property (gobject_class, PROP_SECURE,
-      g_param_spec_boolean ("secure", "Secure playback mode",
-          "If enabled, the output and input buffer will be secure,"
-          "so the two buffers copying are forbidden",
-          GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
-          GST_PARAM_MUTABLE_READY));
-
-  g_object_class_install_property (gobject_class, PROP_DYNAMIC_INPUT_BUFFER,
-      g_param_spec_boolean ("dynamic-input-buffer-mode", "Dynamic input buffer mode",
-          "If enabled, the input buffer should be allocated outside of the gstomxvideodec,"
-          "and pass the input buffer to gstomxvideodec",
-          GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
-          GST_PARAM_MUTABLE_READY));
-
-  g_object_class_install_property (gobject_class, PROP_SMOOTH_STREAMING,
-      g_param_spec_boolean ("smooth-streaming-mode", "Smooth streaming mode",
-          "If enabled, the omx will not reconfigure the output port when resolution changed, which will reduce the latency "
-          "of resolution change. Currently it only supports the hardware h.264/h.265/vp9 decoding",
-          GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
-          GST_PARAM_MUTABLE_READY));
 
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_change_state);
@@ -446,8 +380,6 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_decide_allocation);
   video_decoder_class->propose_allocation =
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_propose_allocation);
-  video_decoder_class->sink_event =
-      GST_DEBUG_FUNCPTR (gst_omx_video_dec_sink_event);
 
   klass->cdata.type = GST_OMX_COMPONENT_TYPE_FILTER;
   klass->cdata.default_src_template_caps =
@@ -480,9 +412,6 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
   self->outstanding_bufs = NULL;
-  self->secure = GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT;
-  self->dynamic_input_buffer_mode = GST_OMX_VIDEO_DEC_DYNAMIC_BUFFER_MODE_DEFAULT;
-  self->smooth_streaming_mode = GST_OMX_VIDEO_DEC_SMOOTH_STREAMING_DEFAULT;
   self->width = 0;
   self->height = 0;
   self->video_info_changed = FALSE;
@@ -533,47 +462,14 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
   GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (decoder);
   GstOMXVideoDecClass *klass = GST_OMX_VIDEO_DEC_GET_CLASS (self);
   gint in_port_index, out_port_index;
-  const gchar *component_name = NULL;
 
   GST_DEBUG_OBJECT (self, "Opening decoder");
 
-
-  GstCaps *caps;
-
-  caps = gst_video_decoder_proxy_getcaps (decoder, NULL, NULL);
-
-  if (self->secure) {
-    if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.avc",
-                OMX_MAX_STRINGNAME_SIZE)) {
-      component_name = "OMX.qcom.video.decoder.avc.secure";
-    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.mpeg2",
-                OMX_MAX_STRINGNAME_SIZE)) {
-      component_name = "OMX.qcom.video.decoder.mpeg2.secure";
-    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.hevc",
-                OMX_MAX_STRINGNAME_SIZE)) {
-      component_name = "OMX.qcom.video.decoder.hevc.secure";
-    } else if (!strncmp(klass->cdata.component_name, "OMX.qcom.video.decoder.vp9",
-                OMX_MAX_STRINGNAME_SIZE)) {
-      component_name = "OMX.qcom.video.decoder.vp9.secure";
-    }
-  } else {
-    component_name = klass->cdata.component_name;
-  }
-
   self->dec =
       gst_omx_component_new (GST_OBJECT_CAST (self), klass->cdata.core_name,
-      component_name, klass->cdata.component_role,
+      klass->cdata.component_name, klass->cdata.component_role,
       klass->cdata.hacks);
   self->started = FALSE;
-
-  int len = strlen(component_name);
-  char* last_two = NULL;
-  if (len > 2) {
-    last_two = &component_name[len-2];
-    if ( (0==strncmp(component_name, "OMX.qti.video.decoder", 21) || 0==strncmp(component_name, "OMX.qc""om.video.decoder", 22)) && strcmp(last_two, "sw") ) {
-      self->parent.hw_decoder = TRUE;
-    }
-  }
 
   if (!self->dec)
     return FALSE;
@@ -672,62 +568,6 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
     return FALSE;
 #endif
 
-  if (self->dynamic_input_buffer_mode) {
-    AllocateNativeHandleParams sAllocNativeHandle;
-    OMX_ERRORTYPE err;
-    GST_OMX_INIT_STRUCT(&sAllocNativeHandle);
-    sAllocNativeHandle.nPortIndex = self->dec_in_port->index;
-    sAllocNativeHandle.enable = OMX_TRUE;
-    err = gst_omx_component_set_parameter(self->dec,
-        (OMX_INDEXTYPE)OMX_GoogleAndroidIndexAllocateNativeHandle,
-        (OMX_PTR)&sAllocNativeHandle);
-    if (err != OMX_ErrorNone) {
-      GST_ERROR_OBJECT(self, "Error OMX_GoogleAndroidIndexAllocateNativeHandle");
-    }
-
-    OMX_PARAM_PORTDEFINITIONTYPE sPortDef;
-    GST_OMX_INIT_STRUCT(&sPortDef);
-    sPortDef.nPortIndex = self->dec_in_port->index;
-    err = gst_omx_component_get_parameter(self->dec,
-        (OMX_INDEXTYPE)OMX_IndexParamPortDefinition,
-        (OMX_PTR)&sPortDef);
-    if (err != OMX_ErrorNone) {
-      GST_ERROR_OBJECT(self, "Error GetParameter OMX_IndexParamPortDefinition PORT_INDEX_IN");
-    }
-  }
-  if (self->dynamic_input_buffer_mode) {
-    CustomInputBufSize sCustomInputBufSize;
-    OMX_ERRORTYPE err;
-    GST_OMX_INIT_STRUCT(&sCustomInputBufSize);
-    sCustomInputBufSize.nPortIndex  = self->dec_in_port->index;
-    sCustomInputBufSize.nBufferSize = GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE;
-    err = gst_omx_component_set_parameter(self->dec,
-        (OMX_INDEXTYPE)OMX_QcomIndexParamVideoCustomBufferSize,
-        (OMX_PTR)&sCustomInputBufSize);
-    if (err != OMX_ErrorNone) {
-      GST_ERROR_OBJECT(self, "Error OMX_QcomIndexParamVideoCustomBufferSize");
-    }
-  }
-
-  if (self->smooth_streaming_mode
-      && (0==strncmp(component_name, "OMX.qti.video.decoder", 21) || 0==strncmp(component_name, "OMX.qcom.video.decoder", 22))
-      && (strstr (component_name, "avc") || strstr(component_name, "hevc") || strstr(component_name, "vp9"))) {
-    GST_DEBUG_OBJECT (self, "Enable smooth streaming mode");
-    PrepareForAdaptivePlaybackParams srAdaptivePlaybackParams;
-    OMX_ERRORTYPE err;
-    GST_OMX_INIT_STRUCT(&srAdaptivePlaybackParams);
-    srAdaptivePlaybackParams.nPortIndex = self->dec_out_port->index;
-    srAdaptivePlaybackParams.bEnable = OMX_TRUE;
-    srAdaptivePlaybackParams.nMaxFrameWidth  = 1920;
-    srAdaptivePlaybackParams.nMaxFrameHeight = 1088;
-    err = gst_omx_component_set_parameter(self->dec,
-        (OMX_INDEXTYPE)OMX_QcomIndexParamVideoAdaptivePlaybackMode,
-        (OMX_PTR)&srAdaptivePlaybackParams);
-    if (err != OMX_ErrorNone) {
-      GST_ERROR_OBJECT(self, "Error OMX_QcomIndexParamVideoAdaptivePlaybackMode");
-    }
-  }
-
   return TRUE;
 }
 
@@ -759,7 +599,7 @@ gst_omx_video_dec_shutdown (GstOMXVideoDec * self)
     }
   }
 
-  /* Otherwise we didn't use EGL and just fall back to
+  /* Otherwise we didn't use EGL and just fall back to 
    * shutting down the decoder */
 #endif
 
@@ -1968,7 +1808,6 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
   GstOMXBuffer *buf = NULL;
   GstVideoCodecFrame *frame;
   GstFlowReturn flow_ret = GST_FLOW_OK;
-  gboolean negotiate_ret = GST_FLOW_OK;
   GstOMXAcquireBufferReturn acq_return;
   OMX_ERRORTYPE err;
   GstOMXComponent *comp;
@@ -1990,25 +1829,9 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
     goto eos;
   }
 
-  if (acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE) {
-    GST_ERROR("[seek-multi-resolution] lock flush-start mutex");
-    comp = port->comp;
-    g_mutex_lock (&comp->flush_start_lock);
-    // if flush start comes earlier than reconfiguration event
-    if (comp->flush_starting == TRUE)
-    {
-      GST_ERROR("[seek-multi-resolution] waiting flush-start");
-      g_cond_wait (&comp->flush_start_cond, &comp->flush_start_lock);
-      GST_ERROR("[seek-multi-resolution] waited flush-start");
-      g_mutex_unlock (&comp->flush_start_lock);
-      goto flushing;
-    }
-    g_mutex_unlock (&comp->flush_start_lock);
-  }
-
   if (!gst_pad_has_current_caps (GST_VIDEO_DECODER_SRC_PAD (self)) ||
       acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE ||
-         acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
+	  acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
     GstVideoCodecState *state;
     OMX_PARAM_PORTDEFINITIONTYPE port_def;
     GstVideoFormat format;
@@ -2082,17 +1905,10 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
 
       /* Take framerate and pixel-aspect-ratio from sinkpad caps */
 
-      negotiate_ret = gst_video_decoder_negotiate (GST_VIDEO_DECODER (self));
-      if (!negotiate_ret) {
+      if (!gst_video_decoder_negotiate (GST_VIDEO_DECODER (self))) {
         if (buf)
           gst_omx_port_release_buffer (port, buf);
         gst_video_codec_state_unref (state);
-        if (GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (self))) {
-          GST_DEBUG_OBJECT (self, "[seek-multi-resolution] negotiate failed since flushing");
-          gst_pad_mark_reconfigure (GST_VIDEO_DECODER_SRC_PAD (self));
-          GST_VIDEO_DECODER_STREAM_UNLOCK (self);
-          goto flushing;
-        }
         goto caps_failed;
       }
 
@@ -2101,14 +1917,6 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
       GST_VIDEO_DECODER_STREAM_UNLOCK (self);
     }
 
-    if (acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE) {
-      g_mutex_lock (&port->comp->flush_start_lock);
-      GST_ERROR("[seek-multi-resolution] unlock flush-start mutex");
-      port->comp->reconfiging = FALSE;
-      GST_ERROR ("[seek-multi-resolution] unset reconfig");
-      g_cond_broadcast (&port->comp->flush_start_cond);
-      g_mutex_unlock (&port->comp->flush_start_lock);
-    }
     /* Now get a buffer */
     if (acq_return != GST_OMX_ACQUIRE_BUFFER_OK) {
       return;
@@ -3067,23 +2875,16 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   /* Check if the caps change is a real format change or if only irrelevant
    * parts of the caps have changed or nothing at all.
    */
-  /* There's no need to disable omx video dec, when the resolution changed.
-   * Since the OMX could handle this case in reconfig event. And the input
-   * buffer size is enough, no need to reconfigure the omx input port for
-   * hareware decoder.
-   */
-  if (!self->parent.hw_decoder) {
-    is_format_change |= port_def.format.video.nFrameWidth != info->width;
-    is_format_change |= port_def.format.video.nFrameHeight != info->height;
-    is_format_change |= (port_def.format.video.xFramerate == 0
-        && info->fps_n != 0)
-        || !gst_omx_video_is_equal_framerate_q16 (port_def.format.
-        video.xFramerate, framerate_q16);
-    is_format_change |= (self->codec_data != state->codec_data);
-    if (klass->is_format_change)
-      is_format_change |=
-          klass->is_format_change (self, self->dec_in_port, state);
-  }
+  is_format_change |= port_def.format.video.nFrameWidth != info->width;
+  is_format_change |= port_def.format.video.nFrameHeight != info->height;
+  is_format_change |= (port_def.format.video.xFramerate == 0
+      && info->fps_n != 0)
+      || !gst_omx_video_is_equal_framerate_q16 (port_def.format.
+      video.xFramerate, framerate_q16);
+  is_format_change |= (self->codec_data != state->codec_data);
+  if (klass->is_format_change)
+    is_format_change |=
+        klass->is_format_change (self, self->dec_in_port, state);
 
   needs_disable =
       gst_omx_component_get_state (self->dec,
@@ -3114,18 +2915,6 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
   port_def.format.video.nFrameWidth = info->width;
   port_def.format.video.nFrameHeight = info->height;
   port_def.format.video.xFramerate = framerate_q16;
-
-  if (self->dynamic_input_buffer_mode) {
-#define FAKE_WIDTH  128
-#define FAKE_HEIGHT 128
-    port_def.format.video.nFrameWidth = FAKE_WIDTH;
-    port_def.format.video.nFrameHeight = FAKE_HEIGHT;
-    port_def.nBufferSize = GST_OMX_VIDEO_DEC_DEFAULT_INPUT_BUFFER_SIZE;
-    GST_DEBUG_OBJECT (self, "Updating ports definition");
-    if (gst_omx_port_update_port_definition (self->dec_in_port,
-            &port_def) != OMX_ErrorNone)
-      return FALSE;
-  }
 
   if (klass->cdata.hacks & GST_OMX_HACK_PASS_COLOR_FORMAT_TO_DECODER) {
     /* Let the decoder know the colar format of the encoded input stream.
@@ -3161,10 +2950,6 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
 
   GST_DEBUG_OBJECT (self, "Setting inport port definition");
 
-  if (self->dynamic_input_buffer_mode) {
-    port_def.nBufferCountActual = port_def.nBufferCountActual + 4;
-    GST_DEBUG_OBJECT (self, "set input buf actual count:%d", port_def.nBufferCountActual);
-  }
   if (gst_omx_port_update_port_definition (self->dec_in_port,
           &port_def) != OMX_ErrorNone)
     return FALSE;
@@ -3210,9 +2995,6 @@ gst_omx_video_dec_flush (GstVideoDecoder * decoder)
   OMX_ERRORTYPE err = OMX_ErrorNone;
   GstOMXVideoDecClass *klass = GST_OMX_VIDEO_DEC_GET_CLASS (self);
   const gchar * cmp_name = klass->cdata.component_name;
-  GstOMXComponent *comp;
-
-  comp = self->dec_out_port->comp;
 
   GST_DEBUG_OBJECT (self, "Flushing decoder");
 
@@ -3266,20 +3048,6 @@ gst_omx_video_dec_flush (GstVideoDecoder * decoder)
     gst_omx_port_set_flushing (self->egl_out_port, 5 * GST_SECOND, TRUE);
   }
 #endif
-
-  /* If flush-start event comes earlier than reconfiguration event,
-   * the reconfiguration event will be waiting utill the flush finished.
-   * But the flush function will try to stop the dec_loop thread, so need to
-   * boardcast the condition wait to make sure the dec_loop thread could be
-   * stopped.
-   */
-  g_mutex_lock (&comp->flush_start_lock);
-  if (comp->flush_starting) {
-    g_cond_broadcast (&comp->flush_start_cond);
-    GST_ERROR_OBJECT (self, "[seek-multi-resolution] signal dec loop");
-  }
-  g_mutex_unlock (&comp->flush_start_lock);
-
 
   /* 2) Wait until the srcpad loop is stopped,
    * unlock GST_VIDEO_DECODER_STREAM_LOCK to prevent deadlocks
@@ -3346,7 +3114,6 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
   gboolean first_ouput_buffer = TRUE;
   guint memory_idx = 0;         /* only used in dynamic buffer mode */
   gsize copied = 0;
-  GstMapInfo info;
 
   self = GST_OMX_VIDEO_DEC (decoder);
 
@@ -3482,7 +3249,7 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
           goto too_large_codec_data;
         }
 
-        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);
+        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);;
         gst_buffer_extract (codec_data, 0,
             buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
             buf->omx_buf->nFilledLen);
@@ -3540,30 +3307,14 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
       GST_LOG_OBJECT (self,
           "Copying %d bytes (frame offset %d) to the component",
           (guint) buf->omx_buf->nFilledLen, offset);
-      SecureBitsIonBuf *sec_ion_buf;
-      if (self->dynamic_input_buffer_mode) {
-        gst_buffer_map (frame->input_buffer, &info, GST_MAP_READ);
-        sec_ion_buf = (SecureBitsIonBuf *)info.data;
-        buf->buf_idx = sec_ion_buf->buf_idx;
-        GST_DEBUG_OBJECT (self, "buf idx:%d sizeof:%d", buf->buf_idx, sizeof(SecureBitsIonBuf));
-        NativeHandle *pNativeHandle = (NativeHandle *)(buf->omx_buf->pBuffer);
-        pNativeHandle->data[0] = sec_ion_buf->data_fd;
-        buf->omx_buf->nFilledLen = sec_ion_buf->size;
-        size = sec_ion_buf->size;
-        gst_buffer_unmap (frame->input_buffer, &info);
-        GST_DEBUG_OBJECT (self, "empty this buffer fd:%d size:%d sec ion size:%d nAllocLen:%d\n",
-            sec_ion_buf->data_fd, buf->omx_buf->nFilledLen, sec_ion_buf->size, buf->omx_buf->nAllocLen);
-        copied = buf->omx_buf->nFilledLen;
-      } else {
-        copied = gst_buffer_extract (frame->input_buffer, offset,
-            buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
-            buf->omx_buf->nFilledLen);
-        if (copied < buf->omx_buf->nFilledLen) {
-          GST_ERROR_OBJECT(self, "Wanted %u bytes from frame, got %u.", (unsigned) buf->omx_buf->nFilledLen, copied);
-          return GST_FLOW_ERROR;
-        }
-      }
 
+      copied = gst_buffer_extract (frame->input_buffer, offset,
+          buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
+          buf->omx_buf->nFilledLen);
+      if (copied < buf->omx_buf->nFilledLen) {
+        GST_ERROR_OBJECT(self, "Wanted %u bytes from frame, got %u.", (unsigned) buf->omx_buf->nFilledLen, copied);
+        return GST_FLOW_ERROR;
+      }
       GST_DEBUG_OBJECT(self, "Copied %u bytes from input frame to port's buffer.",  copied);
 
       offset += buf->omx_buf->nFilledLen;
@@ -3898,55 +3649,6 @@ gst_omx_video_dec_propose_allocation (GstVideoDecoder * bdec, GstQuery * query)
       (gst_omx_video_dec_parent_class)->propose_allocation (bdec, query);
 }
 
-static gboolean
-gst_omx_video_dec_sink_event (GstVideoDecoder * bdec, GstEvent * event)
-{
-  GstOMXVideoDec *self = GST_OMX_VIDEO_DEC (bdec);
-  GstOMXComponent *comp;
-  GstOMXPort *port;
-  port = self->dec_out_port;
-  comp = port->comp;
-  gboolean ret = TRUE;
-
-  switch (GST_EVENT_TYPE (event)) {
-    case GST_EVENT_FLUSH_START:
-    {
-      g_mutex_lock (&comp->flush_start_lock);
-      if (comp->reconfiging) {
-        GST_ERROR ("[seek-multi-resolution]  waiting reconfigure");
-        g_cond_wait (&comp->flush_start_cond, &comp->flush_start_lock);
-        GST_ERROR ("[seek-multi-resolution] waited reconfigure");
-      }
-      comp->flush_starting = TRUE;
-      GST_ERROR_OBJECT (self, "[seek-multi-resolution] set flush starting");
-      g_mutex_unlock (&comp->flush_start_lock);
-
-      break;
-    }
-    default:
-      break;
-  }
-
-  ret = GST_VIDEO_DECODER_CLASS
-      (gst_omx_video_dec_parent_class)->sink_event (bdec, event);
-
-  switch (GST_EVENT_TYPE (event)) {
-    case GST_EVENT_FLUSH_STOP:
-    {
-      g_mutex_lock (&comp->flush_start_lock);
-      comp->flush_starting = FALSE;
-      GST_ERROR_OBJECT (self, "[seek-multi-resolution] unset flush starting");
-      g_mutex_unlock (&comp->flush_start_lock);
-      break;
-    }
-    default:
-      break;
-  }
-
-  return ret;
-
-}
-
 static void
 gst_omx_video_dec_get_recttype (GstOMXVideoDec * self,
     OMX_CONFIG_RECTTYPE *rect,
@@ -3983,16 +3685,15 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
 
   last_buffer = (GstOMXBuffer *) g_list_nth_data (self->outstanding_bufs, 0);
   pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
-    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
-     last_buffer->omx_buf->pPlatformPrivate)->entryList->entry;
-  if (!self->secure) {
-    data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE,
-        MAP_SHARED, pPMEMInfo->pmem_fd, pPMEMInfo->offset);
-    if (MAP_FAILED == data) {
-      GST_ERROR_OBJECT (self, "failed to map fd:%d size:%u for %s",
-          pPMEMInfo->pmem_fd, pPMEMInfo->size, g_strerror (errno));
-      goto map_fail;
-    }
+                    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
+                    last_buffer->omx_buf->pPlatformPrivate)->entryList->entry;
+
+  data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE,
+                MAP_SHARED, pPMEMInfo->pmem_fd, pPMEMInfo->offset);
+  if (MAP_FAILED == data) {
+    GST_ERROR_OBJECT (self, "failed to map fd:%d size:%u for %s",
+        pPMEMInfo->pmem_fd, pPMEMInfo->size, g_strerror (errno));
+    goto map_fail;
   }
 
   va_info = g_malloc (sizeof (GstVaInfo));
@@ -4000,34 +3701,17 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     GST_ERROR_OBJECT (self, "failed to alloc va_info");
     goto alloc_fail;
   }
-  va_info->secure = self->secure;
-
-  if (self->secure) {
-    data = g_malloc(1);
-    va_info->size = 1;
-  } else {
-    va_info->size = pPMEMInfo->size;
-  }
-
   va_info->data = data;
+  va_info->size = pPMEMInfo->size;
   va_info->fd = dup (pPMEMInfo->pmem_fd);
-  if (self->secure) {
-
-    buf = gst_buffer_new_wrapped_full (0, data,
-        1, 0, 1, va_info, _gbm_buffer_destroy);
-    if (!buf) {
-      GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
-      goto creation_fail;
-    }
-  } else {
-    buf = gst_buffer_new_wrapped_full (0, data,
-        pPMEMInfo->size, pPMEMInfo->offset,
-        pPMEMInfo->size, va_info, _gbm_buffer_destroy);
-    if (!buf) {
-      GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
-      goto creation_fail;
-    }
+  buf = gst_buffer_new_wrapped_full (0, data,
+                pPMEMInfo->size, pPMEMInfo->offset,
+                pPMEMInfo->size, va_info, _gbm_buffer_destroy);
+  if (!buf) {
+    GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
+    goto creation_fail;
   }
+
   gst_omx_port_get_port_definition (self->dec_out_port, &out_port_def);
   width = out_port_def.format.video.nFrameWidth;
   height = out_port_def.format.video.nFrameHeight;
@@ -4103,11 +3787,7 @@ _gbm_buffer_destroy (gpointer data)
   g_return_if_fail (data);
   va_info = (GstVaInfo *) data;
 
-  if (!va_info->secure) {
-    munmap (va_info->data, va_info->size);
-  } else {
-    g_free (va_info->data);
-  }
+  munmap (va_info->data, va_info->size);
   close (va_info->fd);
   g_free (va_info);
 }
@@ -4142,9 +3822,6 @@ _omx_outstanding_bufs_retrieve (GstOMXVideoDec *self)
     GstBuffer *buf = _get_gst_buffer_from_last_buffer (self);
     if (buf) {
       GST_BUFFER_PTS (buf) = GST_CLOCK_TIME_NONE;
-      /* set the duration of last buffer to -1 in order to let basesink know. */
-      GST_BUFFER_DURATION (buf) = GST_CLOCK_TIME_NONE;
-      GST_DEBUG_OBJECT (self, "push ext buf:%p to sink", buf);
       flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), buf);
       if (GST_FLOW_OK != flow_ret)
         GST_WARNING_OBJECT (self, "push buffer failed for %s",
