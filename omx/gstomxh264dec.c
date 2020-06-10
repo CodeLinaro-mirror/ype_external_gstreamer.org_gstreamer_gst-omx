@@ -63,7 +63,7 @@ gst_omx_h264_dec_class_init (GstOMXH264DecClass * klass)
   videodec_class->cdata.default_sink_template_caps = "video/x-h264, "
       "alignment=(string) au, "
       "stream-format=(string) byte-stream, "
-      "width=(int) [1,MAX], " "height=(int) [1,MAX]";
+      "width=(int) [1,MAX], " "height=(int) [1,MAX]; video/x-h264secure";
 
   gst_element_class_set_static_metadata (element_class,
       "OpenMAX H.264 Video Decoder",

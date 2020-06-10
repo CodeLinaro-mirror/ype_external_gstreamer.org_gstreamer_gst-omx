@@ -774,6 +774,10 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
         msg->content.port_settings_changed.port = index;
         GST_DEBUG_OBJECT (comp->parent, "%s settings changed (port index: %u)",
           comp->name, (guint) msg->content.port_settings_changed.port);
+        g_mutex_lock (&comp->flush_start_lock);
+        comp->reconfiging = TRUE;
+        GST_DEBUG_OBJECT (comp->parent, "[seek-multi-resolution] set reconfig");
+        g_mutex_unlock (&comp->flush_start_lock);
       }
       else if (nData2 == OMX_IndexConfigCommonOutputCrop){
         msg->type = GST_OMX_MESSAGE_PORT_RECT_CHANGED;
@@ -914,9 +918,13 @@ EmptyBufferDone (OMX_HANDLETYPE hComponent, OMX_PTR pAppData,
   msg->content.buffer_done.buffer = pBuffer;
   msg->content.buffer_done.empty = OMX_TRUE;
 
+  gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+      gst_message_new_element (GST_OBJECT_CAST (comp->parent),
+        gst_structure_new ("omx-video-sec-etbd", "buf-idx", G_TYPE_INT, buf->buf_idx, NULL)));
+
   log_omx_api_trace_buffer (comp, "EmptyBufferDone", buf);
-  GST_LOG_OBJECT (comp->parent, "%s port %u emptied buffer %p (%p)",
-      comp->name, buf->port->index, buf, buf->omx_buf->pBuffer);
+  GST_LOG_OBJECT (comp->parent, "%s port %u emptied buffer %p (%p) buf-idx:%d",
+      comp->name, buf->port->index, buf, buf->omx_buf->pBuffer, buf->buf_idx);
 
   gst_omx_component_send_message (comp, msg);
 
@@ -1016,10 +1024,14 @@ gst_omx_component_new (GstObject * parent, const gchar * core_name,
   comp->ports = g_ptr_array_new ();
   comp->n_in_ports = 0;
   comp->n_out_ports = 0;
+  comp->reconfiging = FALSE;
+  comp->flush_starting = FALSE;
 
   g_mutex_init (&comp->lock);
   g_mutex_init (&comp->messages_lock);
   g_cond_init (&comp->messages_cond);
+  g_mutex_init (&comp->flush_start_lock);
+  g_cond_init (&comp->flush_start_cond);
 
   g_queue_init (&comp->messages);
   comp->pending_state = OMX_StateInvalid;
@@ -1075,7 +1087,9 @@ gst_omx_component_free (GstOMXComponent * comp)
       g_assert (port->buffers == NULL);
       g_assert (g_queue_get_length (&port->pending_buffers) == 0);
 
+      g_mutex_lock (&comp->lock);
       g_slice_free (GstOMXPort, port);
+      g_mutex_unlock (&comp->lock);
     }
     g_ptr_array_unref (comp->ports);
     comp->ports = NULL;
@@ -1089,6 +1103,8 @@ gst_omx_component_free (GstOMXComponent * comp)
   g_cond_clear (&comp->messages_cond);
   g_mutex_clear (&comp->messages_lock);
   g_mutex_clear (&comp->lock);
+  g_cond_clear (&comp->flush_start_cond);
+  g_mutex_clear (&comp->flush_start_lock);
 
   gst_object_unref (comp->parent);
 
@@ -2167,13 +2183,20 @@ retry:
   if (port->port_def.eDir == OMX_DirInput) {
     if (comp->pending_reconfigure_outports) {
       gst_omx_component_handle_messages (comp);
-      while (comp->pending_reconfigure_outports &&
+      while (!comp->flush_starting && comp->pending_reconfigure_outports &&
           (err = comp->last_error) == OMX_ErrorNone && !port->flushing) {
         GST_DEBUG_OBJECT (comp->parent,
             "Waiting for %s output ports to reconfigure", comp->name);
         gst_omx_component_wait_message (comp, GST_CLOCK_TIME_NONE);
         gst_omx_component_handle_messages (comp);
       }
+
+      if (comp->flush_starting) {
+        GST_DEBUG_OBJECT (comp->parent, "[seek-multi-resolution] force to return since flush-start");
+        ret = GST_OMX_ACQUIRE_BUFFER_FLUSHING;
+        goto done;
+      }
+
       goto retry;
     }
 
@@ -2279,6 +2302,11 @@ retry:
   if (g_queue_is_empty (&port->pending_buffers)) {
     GST_DEBUG_OBJECT (comp->parent, "Queue of %s port %u is empty",
         comp->name, port->index);
+    if (comp->flush_starting && (port->port_def.eDir == OMX_DirInput)) {
+      GST_DEBUG_OBJECT (comp->parent, "[seek-multi-resolution] force to return since flush-start");
+      ret = GST_OMX_ACQUIRE_BUFFER_FLUSHING;
+      goto done;
+    }
 
     if (wait == GST_OMX_WAIT) {
       gst_omx_component_wait_message (comp,
@@ -3220,6 +3248,11 @@ gst_omx_port_populate_unlocked (GstOMXPort * port)
       }
       GST_DEBUG_OBJECT (comp->parent, "Passed buffer %p (%p) to component %s",
           buf, buf->omx_buf->pBuffer, comp->name);
+    }
+
+    if (port->pending_bufs_before_rect_change) {
+      GST_DEBUG_OBJECT (comp->parent, "Reset count of pending bufs:%d", port->pending_bufs_before_rect_change);
+      port->pending_bufs_before_rect_change = 0;
     }
   }
 
