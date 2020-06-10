@@ -35,6 +35,8 @@
 #include <gst/ionbuf/gstionbuf_meta.h>
 #include <gbm_priv.h>
 
+#define Log2(number, power)  { OMX_U32 temp = number; power = 0; while( (0 == (temp & 0x1)) &&  power < 16) { temp >>=0x1; power++; } }
+#define FractionToQ16(q,num,den) { OMX_U32 power; Log2(den,power); q = num << (16 - power); }
 
 #ifndef ALIGN
 #define ALIGN(__sz, __align) (((__align) & ((__align) - 1)) ?\
@@ -2892,10 +2894,7 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
 
       GST_OMX_INIT_STRUCT (&enc_framerate);
       enc_framerate.nPortIndex = self->enc_out_port->index;
-      //FractionToQ16(enc_framerate.xEncodeFramerate, (int) (info->fps_n * 2), 2);
-      //TODO: previous code seems only consider integer fps, however, omx should support non-integer fps
-      g_warn_if_fail(info->fps_d == 1 && "Only consider integer fps!");
-      enc_framerate.xEncodeFramerate = (info->fps_n)*65536;//convert to Q16 format
+      FractionToQ16(enc_framerate.xEncodeFramerate, (int) (info->fps_n * 2), 2);
       err =
          gst_omx_component_set_config (self->enc,
          OMX_IndexConfigVideoFramerate, &enc_framerate);
@@ -3015,8 +3014,7 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
     out_port_def.format.video.nBitrate  = self->target_bitrate;
     out_port_def.format.video.nFrameWidth = port_def.format.video.nFrameWidth;
     out_port_def.format.video.nFrameHeight = port_def.format.video.nFrameHeight;
-    //FractionToQ16(out_port_def.format.video.xFramerate,(int) (port_def.format.video.xFramerate * 2),2);
-    out_port_def.format.video.xFramerate = (port_def.format.video.xFramerate)*65536;//convert to Q16
+    FractionToQ16(out_port_def.format.video.xFramerate,(int) (port_def.format.video.xFramerate * 2),2);
     if (gst_omx_port_update_port_definition (self->enc_out_port,
     &out_port_def) != OMX_ErrorNone)
       return FALSE;

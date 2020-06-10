@@ -248,10 +248,35 @@ typedef struct _NativeHandle {
     OMX_S32 numInts;        /* number of ints at &data[numFds] */
     OMX_S32 data[0];        /* numFds + numInts ints */
 }NativeHandle;
+
 typedef struct _MetaBuffer {
     MetaBufferType buffer_type;
     NativeHandle* meta_handle;
 }MetaBuffer;
+
+typedef struct EnableAndroidNativeBuffersParams {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;
+    OMX_BOOL enable;
+} AllocateNativeHandleParams;
+
+typedef struct PrepareForAdaptivePlaybackParams {
+    OMX_U32 nSize;
+    OMX_VERSIONTYPE nVersion;
+    OMX_U32 nPortIndex;
+    OMX_BOOL bEnable;
+    OMX_U32 nMaxFrameWidth;
+    OMX_U32 nMaxFrameHeight;
+} PrepareForAdaptivePlaybackParams;
+
+typedef struct CustomInputBufSize {
+  OMX_U32 nSize;
+  OMX_VERSIONTYPE nVersion;
+  OMX_U32 nPortIndex;
+  OMX_U32 nBufferSize;
+} CustomInputBufSize;
+
 typedef enum {
   /* Everything good and the buffer is valid */
   GST_OMX_ACQUIRE_BUFFER_OK = 0,
@@ -409,6 +434,10 @@ struct _GstOMXComponent {
   OMX_ERRORTYPE last_error;
 
   GList *pending_reconfigure_outports;
+  GMutex flush_start_lock;
+  GCond flush_start_cond;
+  gboolean reconfiging;
+  gboolean flush_starting;
 };
 
 struct _GstOMXBuffer {
@@ -434,6 +463,7 @@ struct _GstOMXBuffer {
   GstBuffer *input_buffer;
   gboolean input_buffer_mapped;
   GstMapInfo map;
+  gint buf_idx;
 };
 
 struct _GstOMXClassData {
