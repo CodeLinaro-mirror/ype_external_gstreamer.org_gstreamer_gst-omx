@@ -200,16 +200,16 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   if (pBuffer == NULL)
     return NULL;
 
-  pOutBuf = g_slice_new (OMX_DECODER_OUT_BUFFER);
-  /* The memory align is as default for we use the system allocator
-   * as the allocator for the memory for simplicity, Otherwise we
-   * need a h/w related allocator and wrap the memory allocated
-   * from it as gstmemory.
-   */
   state =
     gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
   if (state)
     vinfo = &state->info;
+  else{
+    g_warn_if_fail(FALSE && "state should not be NULL here!");
+    return NULL;
+  }
+
+  pOutBuf = g_slice_new (OMX_DECODER_OUT_BUFFER);
 
   if (dec->secure) {
     /* Use the omx buffer header size for secure decode case other than the real buffer size,
@@ -2242,7 +2242,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         frame->output_buffer = _omx_out_buffer_create (self, buf);
 
         buf = NULL;
-        if (!GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
+        if (frame->output_buffer && !GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
           frame->output_buffer = gst_buffer_ref (frame->output_buffer);
           for (cur = frame->events; cur; ) {
             event = (GstEvent*) cur->data;
