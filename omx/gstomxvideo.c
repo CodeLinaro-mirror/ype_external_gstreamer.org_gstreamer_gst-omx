@@ -25,7 +25,7 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
-
+#include "OMX_QCOMExtns.h"
 #include "gstomxvideo.h"
 
 #include <math.h>
@@ -49,6 +49,9 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
       break;
     case OMX_COLOR_FormatYUV420SemiPlanar:
     case OMX_COLOR_FormatYUV420PackedSemiPlanar:
+    case OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m:
+    /* MSM8996: Added "OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m" color
+     * format support */
       format = GST_VIDEO_FORMAT_NV12;
       break;
     case OMX_COLOR_FormatYUV422SemiPlanar:
@@ -94,6 +97,12 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
       break;
 #pragma GCC diagnostic pop
 #endif
+    case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
+      format = GST_VIDEO_FORMAT_NV12_UBWC;
+      break;
+    case QOMX_COLOR_Format32bitRGBA8888Compressed:
+      format = GST_VIDEO_FORMAT_RGBA_UBWC;
+      break;
     default:
       format = GST_VIDEO_FORMAT_UNKNOWN;
       break;
@@ -142,9 +151,9 @@ gst_omx_video_get_supported_colorformats (GstOMXPort * port,
         m->type = param.eColorFormat;
         negotiation_map = g_list_append (negotiation_map, m);
         GST_DEBUG_OBJECT (comp->parent,
-            "Component port %d supports %s (%d) at index %u", port->index,
+            "Component port %d supports %s (%d) at index %u format = %d", port->index,
             gst_video_format_to_string (f), param.eColorFormat,
-            (guint) param.nIndex);
+            (guint) param.nIndex, f);
       } else {
         GST_DEBUG_OBJECT (comp->parent,
             "Component port %d supports unsupported color format %d at index %u",
