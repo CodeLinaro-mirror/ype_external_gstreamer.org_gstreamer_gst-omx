@@ -100,6 +100,9 @@ struct _GstOMXVideoDec
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   guint32 internal_entropy_buffers;
 #endif
+#ifdef _OMX_ZERO_MEMCOPY_RENDERING_
+  GQuark omx_outbuf_quark;
+#endif
 };
 
 struct _GstOMXVideoDecClass
