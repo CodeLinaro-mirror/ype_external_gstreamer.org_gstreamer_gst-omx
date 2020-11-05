@@ -56,7 +56,11 @@
 #include <gst/ionbuf/gstionbuf_meta.h>
 #endif
 
+#ifdef VIDC_TARGET_USES_GKI
+#include <vidc/media/msm_media_info.h>
+#else
 #include <media/msm_media_info.h>
+#endif
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_dec_debug_category
