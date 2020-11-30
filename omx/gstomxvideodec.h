@@ -87,6 +87,8 @@ struct _GstOMXVideoDec
   GQuark omx_outbuf_quark;
 #endif
   GList *outstanding_bufs;
+  guint output_picture_order_mode;
+  gboolean low_latency_mode;
 };
 
 struct _GstOMXVideoDecClass
