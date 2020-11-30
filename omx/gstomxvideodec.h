@@ -107,6 +107,8 @@ struct _GstOMXVideoDec
   gint width;
   gint height;
   gboolean video_info_changed;
+  guint output_picture_order_mode;
+  gboolean low_latency_mode;
 };
 
 struct _GstOMXVideoDecClass
