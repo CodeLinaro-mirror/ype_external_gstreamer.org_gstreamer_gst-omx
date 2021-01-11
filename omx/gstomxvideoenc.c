@@ -1265,24 +1265,6 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
       }
     }
 
-    if (self->rotation) {
-      OMX_CONFIG_ROTATIONTYPE framerotate;
-      GST_OMX_INIT_STRUCT (&framerotate);
-      if (self->enc) {
-        OMX_ERRORTYPE err;
-        framerotate.nPortIndex = self->enc_out_port->index;
-        framerotate.nRotation = (OMX_S32)self->rotation;
-        err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonRotate, (OMX_PTR)&framerotate);
-        if (err != OMX_ErrorNone) {
-          GST_ERROR_OBJECT (self,
-              "Failed to set rotation parameter: %s (0x%08x)",
-              gst_omx_error_to_string (err), err);
-        } else {
-          GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
-        }
-      }
-    }
-
     if (self->mirror) {
       OMX_CONFIG_MIRRORTYPE framemirror;
       GST_OMX_INIT_STRUCT (&framemirror);
@@ -3076,6 +3058,25 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   gst_omx_video_enc_set_latency (self);
 #endif
+
+  if (self->rotation) {
+    OMX_CONFIG_ROTATIONTYPE framerotate;
+    GST_OMX_INIT_STRUCT (&framerotate);
+    if (self->enc) {
+      OMX_ERRORTYPE err;
+      framerotate.nPortIndex = self->enc_out_port->index;
+      framerotate.nRotation = (OMX_S32)self->rotation;
+      err = gst_omx_component_set_config(self->enc, OMX_IndexConfigCommonRotate, (OMX_PTR)&framerotate);
+      if (err != OMX_ErrorNone) {
+        GST_ERROR_OBJECT (self,
+            "Failed to set rotation parameter: %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      } else {
+        GST_INFO_OBJECT(self, "set rotation:%d", self->rotation);
+      }
+    }
+  }
+
 
   self->downstream_flow_ret = GST_FLOW_OK;
   return TRUE;
