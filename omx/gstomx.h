@@ -229,6 +229,8 @@ typedef struct _GstOMXBuffer GstOMXBuffer;
 typedef struct _GstOMXClassData GstOMXClassData;
 typedef struct _GstOMXMessage GstOMXMessage;
 
+void gst_omx_component_handle_messages (GstOMXComponent * comp);
+
 /* copy the defines of _MetaBufferType, ITUR601, _NativeHandle and _MetaBuffer
  * from mm-video-utils
  */
@@ -374,6 +376,7 @@ struct _GstOMXPort {
   guint pending_bufs_before_rect_change;
   gboolean rect_changed;
   gboolean enc_share_frame_buffer;
+  gboolean input_buffer_sharing;
 };
 
 struct _GstOMXComponent {
@@ -493,6 +496,8 @@ OMX_ERRORTYPE     gst_omx_port_update_port_definition (GstOMXPort *port, OMX_PAR
 
 GstOMXAcquireBufferReturn gst_omx_port_acquire_buffer (GstOMXPort *port, GstOMXBuffer **buf, GstOMXWait wait);
 OMX_ERRORTYPE     gst_omx_port_release_buffer (GstOMXPort *port, GstOMXBuffer *buf);
+OMX_ERRORTYPE     gst_omx_port_release_input_sharing_buffer (GstOMXPort *port, OMX_BUFFERHEADERTYPE *omx_buf);
+
 
 OMX_ERRORTYPE     gst_omx_port_set_flushing (GstOMXPort *port, GstClockTime timeout, gboolean flush);
 gboolean          gst_omx_port_is_flushing (GstOMXPort *port);
@@ -527,6 +532,7 @@ void              gst_omx_set_default_role (GstOMXClassData *class_data, const g
 
 void              gst_omx_buffer_set_omx_buf (GstBuffer * buffer, GstOMXBuffer * omx_buf);
 GstOMXBuffer *    gst_omx_buffer_get_omx_buf (GstBuffer * buffer);
+GstOMXBuffer *    get_unused_buffer (GstOMXPort * port);
 
 /* refered by plugin_init */
 GST_DEBUG_CATEGORY_EXTERN (gst_omx_video_debug_category);
