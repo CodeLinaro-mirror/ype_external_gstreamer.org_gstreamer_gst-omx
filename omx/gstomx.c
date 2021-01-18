@@ -251,7 +251,7 @@ gst_omx_buffer_reset (GstOMXBuffer * buf)
 static void gst_omx_buffer_unmap (GstOMXBuffer * buffer);
 
 /* NOTE: Call with comp->lock, comp->messages_lock will be used */
-static void
+void
 gst_omx_component_handle_messages (GstOMXComponent * comp)
 {
   GstOMXMessage *msg;
@@ -428,6 +428,12 @@ gst_omx_component_handle_messages (GstOMXComponent * comp)
            */
           gst_omx_buffer_reset (buf);
 
+          GST_LOG_OBJECT (comp->parent, "ETBD %s port %u emptied buffer %p (%p) (%p)",
+              comp->name, buf->port->index, buf, buf->omx_buf->pBuffer, buf->omx_buf);
+          gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+              gst_message_new_element (GST_OBJECT_CAST (comp->parent),
+                gst_structure_new ("omx-dec-buf-fd", "buf-fd", G_TYPE_POINTER, buf->omx_buf, NULL)));
+
           /* Release and unmap the parent buffer, if any */
           gst_omx_buffer_unmap (buf);
         } else {
@@ -444,7 +450,7 @@ gst_omx_component_handle_messages (GstOMXComponent * comp)
 
         /* If an input port is managed by a pool, the buffer will be ready to be
          * filled again once it's been released to the pool. */
-        if (port->port_def.eDir == OMX_DirOutput || !port->using_pool) {
+        if ((port->port_def.eDir == OMX_DirOutput || !port->using_pool) && !port->input_buffer_sharing) {
           g_queue_push_tail (&port->pending_buffers, buf);
         }
 
@@ -2377,6 +2383,81 @@ done:
   return err;
 }
 
+OMX_ERRORTYPE
+gst_omx_port_release_input_sharing_buffer (GstOMXPort * port, OMX_BUFFERHEADERTYPE * omx_buf)
+{
+  GstOMXComponent *comp;
+  OMX_ERRORTYPE err = OMX_ErrorNone;
+
+  g_return_val_if_fail (port != NULL, OMX_ErrorUndefined);
+  g_return_val_if_fail (!port->tunneled, OMX_ErrorUndefined);
+
+  comp = port->comp;
+
+  g_mutex_lock (&comp->lock);
+
+  GST_DEBUG_OBJECT (comp->parent, "ccc secure buffer %p (%d) filled:%d to %s port %u",
+      omx_buf, omx_buf->pBuffer, omx_buf->nFilledLen, comp->name, port->index);
+
+  gst_omx_component_handle_messages (comp);
+
+  if (port->flushing || port->disabled_pending || !port->port_def.bEnabled) {
+    // TODO: post message
+  }
+
+  if (port->port_def.eDir == OMX_DirInput) {
+    err = OMX_EmptyThisBuffer (comp->handle, omx_buf);
+  }
+
+  DEBUG_IF_OK (comp->parent, err, "Released sharing buffer %p to %s port %u: %s "
+      "(0x%08x)", omx_buf, comp->name, port->index, gst_omx_error_to_string (err),
+      err);
+
+done:
+  gst_omx_component_handle_messages (comp);
+  g_mutex_unlock (&comp->lock);
+
+  return err;
+}
+
+gboolean
+get_unused_buffer_idx (GstOMXPort * port, guint* index)
+{
+  if (port->buffers) {
+    guint i;
+    for (i = 0; i < port->buffers->len; i++) {
+      GstOMXBuffer *buf = g_ptr_array_index (port->buffers, i);
+
+      if (!buf->used) {
+        *index = i;
+        GST_DEBUG ("unused buf idx:%d", i);
+        return TRUE;
+      }
+    }
+  }
+
+  return FALSE;
+}
+
+GstOMXBuffer *get_unused_buffer (GstOMXPort * port)
+{
+  GstOMXComponent *comp;
+  GstOMXBuffer *buf;
+  guint index = 0;
+
+  comp = port->comp;
+
+  while (!get_unused_buffer_idx(port, &index)) {
+    GST_DEBUG ("Wait for unused input buffer");
+    gst_omx_component_wait_message (comp, GST_CLOCK_TIME_NONE);
+    gst_omx_component_handle_messages (comp);
+  }
+
+  buf = g_ptr_array_index (port->buffers, index);
+
+  return buf;
+}
+
 /* NOTE: Must be called while holding comp->lock */
 static gboolean
 should_wait_until_flushed (GstOMXPort * port)
@@ -2631,6 +2712,12 @@ gst_omx_port_allocate_buffers_unlocked (GstOMXPort * port,
         err =
             OMX_AllocateBuffer (comp->handle, &buf->omx_buf, port->index, buf,
             port->port_def.nBufferSize);
+        if (port->input_buffer_sharing) {
+          GST_ERROR("alloc buffer:%p fd:%d", buf->omx_buf, (gint32)buf->omx_buf->pBuffer);
+          gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+              gst_message_new_element (GST_OBJECT_CAST (comp->parent),
+                gst_structure_new ("omx-dec-buf-fd", "buf-fd", G_TYPE_POINTER, buf->omx_buf, NULL)));
+        }
       }
       buf->eglimage = FALSE;
     }
@@ -2654,7 +2741,8 @@ gst_omx_port_allocate_buffers_unlocked (GstOMXPort * port,
     g_assert (buf->omx_buf->pAppPrivate == buf);
 
     /* In the beginning all buffers are not owned by the component */
-    g_queue_push_tail (&port->pending_buffers, buf);
+    if (!port->input_buffer_sharing)
+      g_queue_push_tail (&port->pending_buffers, buf);
     if (buffers || images)
       l = l->next;
   }

@@ -109,6 +109,8 @@ struct _GstOMXVideoDec
   gboolean video_info_changed;
   guint output_picture_order_mode;
   gboolean low_latency_mode;
+  gboolean secure;
+  gboolean input_buffer_sharing;
 };
 
 struct _GstOMXVideoDecClass

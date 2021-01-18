@@ -59,7 +59,7 @@ gst_omx_vp9_dec_class_init (GstOMXVP9DecClass * klass)
   videodec_class->set_format = GST_DEBUG_FUNCPTR (gst_omx_vp9_dec_set_format);
 
   videodec_class->cdata.default_sink_template_caps = "video/x-vp9, "
-      "width=(int) [1,MAX], " "height=(int) [1,MAX]";
+      "width=(int) [1,MAX], " "height=(int) [1,MAX]; video/x-vp9secure";
 
   gst_element_class_set_static_metadata (element_class,
       "OpenMAX VP9 Video Decoder",
