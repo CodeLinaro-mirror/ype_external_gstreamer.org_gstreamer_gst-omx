@@ -617,6 +617,7 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
     err = gst_omx_component_set_parameter(self->dec,
             (OMX_INDEXTYPE)OMX_QcomIndexParamVideoDecoderPictureOrder,
             (OMX_PTR)&picture_order);
+    GST_INFO_OBJECT (self, "set decoder picture order mode(%u), ret 0x%08x", self->output_picture_order_mode, err);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT (self, "Failed to set decoder picture order mode: %s (0x%08x)",
           gst_omx_error_to_string (err), err);
@@ -631,6 +632,7 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
     err = gst_omx_component_set_parameter(self->dec,
         (OMX_INDEXTYPE)OMX_QTIIndexParamLowLatencyMode,
         (OMX_PTR)&LowLatency);
+    GST_INFO_OBJECT (self, "Enable decoder low latency mode, ret 0x%08x", err);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT (self, "Failed to set low latency mode: %s (0x%08x)",
           gst_omx_error_to_string (err), err);
