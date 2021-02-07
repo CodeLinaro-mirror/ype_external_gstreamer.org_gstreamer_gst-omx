@@ -55,7 +55,12 @@
 #include "OMX_QCOMExtns.h"
 #include <gst/ionbuf/gstionbuf_meta.h>
 #endif
-
+#include <fcntl.h>
+#ifdef USE_GBM
+#include <gbm_priv.h>
+#include <gbm.h>
+#include <msmgbm.h>
+#endif
 #include <media/msm_media_info.h>
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
@@ -67,6 +72,12 @@ typedef struct _GstVaInfo {
   gpointer data;
   gsize size;
   gint fd;
+#ifdef USE_GBM
+  gint gbmdevfd;
+  struct gbm_device *gbmdev;
+  struct gbm_bo* gbmbo;
+  gint meta_fd;
+#endif
 } GstVaInfo;
 static GstBuffer * _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self);
 static void _gbm_buffer_destroy (gpointer data);
@@ -3062,7 +3073,12 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   GstVaInfo *va_info = NULL;
   GstOMXBuffer *last_buffer = NULL;
   OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
-
+#ifdef USE_GBM
+  gpointer new_data = NULL;
+  struct gbm_device *gbmdev = NULL;
+  int gbmdevfd = -1, fd = -1, meta_fd = -1;
+  struct gbm_bo * gbmbo = NULL;
+#endif
   last_buffer = (GstOMXBuffer *) g_list_nth_data (self->outstanding_bufs, 0);
   pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
                     ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
@@ -3083,7 +3099,9 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   }
   va_info->data = data;
   va_info->size = pPMEMInfo->size;
+#ifndef USE_GBM
   va_info->fd = dup (pPMEMInfo->pmem_fd);
+  GST_INFO_OBJECT(self, "duplicate pixel data fd %d to %d", pPMEMInfo->pmem_fd, va_info->fd);
   buf = gst_buffer_new_wrapped_full (0, data,
                 pPMEMInfo->size, pPMEMInfo->offset,
                 pPMEMInfo->size, va_info, _gbm_buffer_destroy);
@@ -3091,28 +3109,76 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
     goto creation_fail;
   }
+#endif
 
   gst_omx_port_get_port_definition (self->dec_out_port, &out_port_def);
   width = out_port_def.format.video.nFrameWidth;
   height = out_port_def.format.video.nFrameHeight;
   format =
     gst_omx_video_get_format_from_omx (out_port_def.format.video.eColorFormat);
-  /* to ensure NV12 map correctly in case per the stride is specicial */
-  if (format == GST_VIDEO_FORMAT_NV12) {
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
-    offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
-
-    gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
-        GST_VIDEO_FORMAT_NV12, width, height, 2, offsets, strides);
-  }
 
 #ifdef USE_GBM
+  {
+    guint gbmflags = GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING;
+    va_info->fd = -1;
+    va_info->meta_fd = -1;
+    va_info->gbmdev = NULL;
+    va_info->gbmdevfd = NULL;
+    va_info->gbmbo = NULL;
+    if (format == GST_VIDEO_FORMAT_NV12_UBWC) {
+      gbmflags |= GBM_BO_USAGE_UBWC_ALIGNED_QTI;
+    }
+    gbmdevfd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    if (gbmdevfd < 0) {
+      GST_ERROR_OBJECT(self, "open gbm device fail, ret fd %d", gbmdevfd);
+      goto new_gbm_fail;
+    }
+    gbmdev = gbm_create_device(gbmdevfd);
+    if (gbmdev == NULL) {
+      GST_ERROR_OBJECT(self, "call gbm_create_device(%d) fail, ret NULL", gbmdevfd);
+      goto new_gbm_fail;
+    }
+    gbmbo = gbm_bo_create(gbmdev, width, height, GBM_FORMAT_NV12, gbmflags);
+    GST_INFO_OBJECT(self, "create gbm bo(devfd %d, dev %p, w %d, h %d, flags 0x%08x) ret %p", gbmdevfd, gbmdev, width, height, gbmflags, gbmbo);
+    if (gbmbo == NULL) {
+      GST_ERROR_OBJECT(self, "call gbm_bo_create(devfd %d, dev %p, w %d, h %d, flags 0x%08x) fail, ret NULL", gbmdevfd, gbmdev, width, height, gbmflags);
+      goto new_gbm_fail;
+    }
+    fd = gbm_bo_get_fd(gbmbo);
+    gbm_perform (GBM_PERFORM_GET_METADATA_ION_FD, gbmbo, &meta_fd);
+    GST_INFO_OBJECT(self, "create gbm, get fd %d, meta fd %d", fd, meta_fd);
+    if (fd < 0 || meta_fd < 0) {
+      GST_ERROR_OBJECT(self, "got fd %d, meta fd %d, bad fd!", fd, meta_fd);
+      goto new_gbm_fail;
+    }
+    new_data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, pPMEMInfo->offset);
+    GST_INFO_OBJECT(self, "mmap new gbm fd %d, sz %d, off %d, ret %p", fd, pPMEMInfo->size, pPMEMInfo->offset, new_data);
+    if (MAP_FAILED == new_data || NULL == new_data) {
+      GST_ERROR_OBJECT(self, "failed to map new gbm fd:%d size:%u for %s", fd, va_info->size, g_strerror (errno));
+      goto new_gbm_fail;
+    }
+    memcpy(new_data, data, pPMEMInfo->size);
+    GST_INFO_OBJECT(self, "memcpy from old gbm(fd %d, meta fd %d, data %p) to new gbm(fd %d, meta %d, data %p), sz %d, done", pPMEMInfo->pmem_fd, pPMEMInfo->pmeta_fd, data, fd, meta_fd, new_data, pPMEMInfo->size);
+    munmap(data, pPMEMInfo->size);//unmap old data
+    va_info->data = new_data;
+    va_info->fd = fd;
+    va_info->meta_fd = meta_fd;
+    va_info->gbmdev = gbmdev;
+    va_info->gbmdevfd = gbmdevfd;
+    va_info->gbmbo = gbmbo;
+    buf = gst_buffer_new_wrapped_full (0, new_data,
+                pPMEMInfo->size, pPMEMInfo->offset,
+                pPMEMInfo->size, va_info, _gbm_buffer_destroy);
+    if (buf == NULL) {
+      GST_ERROR_OBJECT(self, "failed to create a gstbuffer for new gbm bo");
+      goto new_gbm_fail;
+    }
+  }
   GST_DEBUG_OBJECT(self,
       "to add ionbufmeta: size %u, offset %u and fd %d  meta_fd %d",
-      pPMEMInfo->size, pPMEMInfo->offset, va_info->fd, pPMEMInfo->pmeta_fd);
+      pPMEMInfo->size, pPMEMInfo->offset, va_info->fd, va_info->meta_fd);
   dstmeta = gst_buffer_add_ionbuf_meta (buf, va_info->fd, pPMEMInfo->offset,
-              pPMEMInfo->size, FALSE, pPMEMInfo->pmeta_fd, 0, 0, 0);
+              pPMEMInfo->size, FALSE, va_info->meta_fd, 0, 0, 0);
 #else
   GST_DEBUG_OBJECT(self, "to add ionbufmeta: size %u, offset %u and fd %d",
       pPMEMInfo->size, pPMEMInfo->offset, va_info->fd);
@@ -3124,16 +3190,44 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
         "Addition of ionBufInfo metadata to gstbuffer %p failed", buf);
     goto invalid_meta;
   }
+  /* to ensure NV12 map correctly in case per the stride is specicial */
+  if (format == GST_VIDEO_FORMAT_NV12) {
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+    offsets[0] = 0;
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+
+    gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
+        GST_VIDEO_FORMAT_NV12, width, height, 2, offsets, strides);
+  }
 
   return buf;
 
+new_gbm_fail:
+  if(new_data)
+    munmap(new_data, pPMEMInfo->size);
+  if(gbmbo)
+    gbm_bo_destroy(gbmbo);
+  if(gbmdev)
+    gbm_device_destroy(gbmdev);
+  if(gbmdevfd >= 0)
+    close(gbmdevfd);
+  if(va_info) {
+    g_free(va_info);
+    va_info = NULL;
+  }
 invalid_meta:
   /* the mapped memory/va_info will be handled when to free the memory */
-  gst_buffer_unref (buf);
+  if (buf) {
+    gst_buffer_unref (buf);
+  }
   goto map_fail;
 creation_fail:
-  close (va_info->fd);
-  g_free (va_info);
+#ifndef USE_GBM
+  if (va_info->fd >= 0)
+    close (va_info->fd);
+#endif
+  if(va_info)
+    g_free (va_info);
 alloc_fail:
   munmap (data, pPMEMInfo->size);
 map_fail:
@@ -3166,9 +3260,24 @@ _gbm_buffer_destroy (gpointer data)
 
   g_return_if_fail (data);
   va_info = (GstVaInfo *) data;
-
+  GST_INFO ("va_info %p begin destroy, data addr %p, size %d", va_info, va_info->data, va_info->size);
   munmap (va_info->data, va_info->size);
-  close (va_info->fd);
+#ifdef USE_GBM
+  GST_INFO ("va_info %p destroying, gbmbo %p, fd %d, meta fd %d, dev %p, devfd %d", va_info, va_info->gbmbo, va_info->fd, va_info->meta_fd, va_info->gbmdev, va_info->gbmdevfd);
+  if (va_info->gbmbo) {
+    gbm_bo_destroy(va_info->gbmbo);
+  }
+  if (va_info->gbmdev) {
+    gbm_device_destroy(va_info->gbmdev);
+  }
+  if (va_info->gbmdevfd >= 0) {
+    close(va_info->gbmdevfd);
+  }
+#else
+  GST_INFO ("va_info %p destroying, fd %d", va_info, va_info->fd);
+  if (va_info->fd >= 0)
+    close (va_info->fd);
+#endif
   g_free (va_info);
 }
 
