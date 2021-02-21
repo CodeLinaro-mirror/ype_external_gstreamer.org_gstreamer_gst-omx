@@ -53,7 +53,6 @@
 #include "gstomxvideodec.h"
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
 #include "OMX_QCOMExtns.h"
-#include <gst/ionbuf/gstionbuf_meta.h>
 #endif
 
 #ifdef VIDC_TARGET_USES_GKI
@@ -228,10 +227,10 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
   }
 
   if (out_buf) {
-    gsize offsets[GST_VIDEO_MAX_PLANES];
-    gint strides[GST_VIDEO_MAX_PLANES];
+    gsize offsets[GST_VIDEO_MAX_PLANES] = {0};
+    gint strides[GST_VIDEO_MAX_PLANES] = {0};
+    GstVideoMeta * gstVMeta = NULL;
     OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
-    GstIonBufFdMeta *meta;
     pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
       ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)pBuffer->omx_buf->pPlatformPrivate)->entryList->entry;
 
@@ -245,20 +244,6 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
     */
     pPMEMInfo->size = pBuffer->omx_buf->nFilledLen;
 
-#ifdef USE_GBM
-    GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d  meta_fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd,pPMEMInfo->pmeta_fd);
-
-    meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE, pPMEMInfo->pmeta_fd,0,0,0);
-#else
-    GST_DEBUG_OBJECT(dec, "Found buffer meta: size %u, offset %u and fd %d", pPMEMInfo->size, pPMEMInfo->offset, pPMEMInfo->pmem_fd);
-
-    meta = gst_buffer_add_ionbuf_meta(out_buf, pPMEMInfo->pmem_fd, pPMEMInfo->offset, pPMEMInfo->size, FALSE);
-#endif
-
-    if (!meta) {
-      GST_ERROR_OBJECT (dec, "Addition of ionBufInfo metadata to decoder output buffer failed.\n");
-      goto create_fail;
-    }
 
     GST_LOG_OBJECT (dec, "created new gstbuf %p (omxdecbuf: %p, pBuffer: %p)",
         out_buf, pOutBuf, pBuffer);
@@ -303,11 +288,30 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
       offsets[0] = 0;
       offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
           GST_VIDEO_INFO_HEIGHT (vinfo));
-
-      gst_buffer_add_video_meta_full (out_buf, GST_VIDEO_FRAME_FLAG_NONE,
-          GST_VIDEO_INFO_FORMAT (vinfo), GST_VIDEO_INFO_WIDTH (vinfo),
-          GST_VIDEO_INFO_HEIGHT (vinfo), GST_VIDEO_INFO_N_PLANES (vinfo),
-          offsets, strides);
+    }else{
+      strides[0] = strides[1] =
+          VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
+      offsets[0] = 0;
+      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC,
+          GST_VIDEO_INFO_HEIGHT (vinfo));
+    }
+    gstVMeta = gst_buffer_add_video_meta_full (out_buf, GST_VIDEO_FRAME_FLAG_NONE,
+        GST_VIDEO_INFO_FORMAT (vinfo), GST_VIDEO_INFO_WIDTH (vinfo),
+        GST_VIDEO_INFO_HEIGHT (vinfo), GST_VIDEO_INFO_N_PLANES (vinfo),
+        offsets, strides);
+    if (gstVMeta) {
+      gstVMeta->offset[2] = GST_MAKE_FOURCC('Q', 'a','U','T');
+      gstVMeta->offset[3] = pPMEMInfo->size;
+      gstVMeta->stride[2] = pPMEMInfo->pmem_fd;
+#ifdef USE_GBM
+      gstVMeta->stride[3] = pPMEMInfo->pmeta_fd;
+#else
+      gstVMeta->stride[3] = -1;
+#endif
+      GST_INFO_OBJECT (dec, "Add ion/gbm fd %d, meta fd %d, sz %d with signature QaUT in GstVideoMeta", pPMEMInfo->pmem_fd, gstVMeta->stride[3], pPMEMInfo->size);
+    }else{
+      GST_ERROR_OBJECT (dec, "gst_buffer_add_video_meta_full() fail, ret NULL");
+      goto create_fail;
     }
   }
   else {
@@ -3899,9 +3903,9 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   gpointer data;
   guint width, height;
   GstVideoFormat format;
-  GstIonBufFdMeta *dstmeta;
-  gsize offsets[GST_VIDEO_MAX_PLANES];
-  gint strides[GST_VIDEO_MAX_PLANES];
+  gsize offsets[GST_VIDEO_MAX_PLANES] = {0};
+  gint strides[GST_VIDEO_MAX_PLANES] = {0};
+  GstVideoMeta * gstVMeta = NULL;
   OMX_PARAM_PORTDEFINITIONTYPE out_port_def;
   GstBuffer *buf = NULL;
   GstVaInfo *va_info = NULL;
@@ -3965,27 +3969,27 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
     offsets[0] = 0;
     offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
-
-    gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
-        GST_VIDEO_FORMAT_NV12, width, height, 2, offsets, strides);
+  }else{
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
+    offsets[0] = 0;
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);
   }
 
+  gstVMeta = gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
+        format, width, height, 2, offsets, strides);
+
+  if (gstVMeta) {
+    gstVMeta->offset[2] = GST_MAKE_FOURCC('Q', 'a','U','T');
+    gstVMeta->offset[3] = pPMEMInfo->size;
+    gstVMeta->stride[2] = va_info->fd;
 #ifdef USE_GBM
-  GST_DEBUG_OBJECT(self,
-      "to add ionbufmeta: size %u, offset %u and fd %d  meta_fd %d",
-      pPMEMInfo->size, pPMEMInfo->offset, va_info->fd, pPMEMInfo->pmeta_fd);
-  dstmeta = gst_buffer_add_ionbuf_meta (buf, va_info->fd, pPMEMInfo->offset,
-              pPMEMInfo->size, FALSE, pPMEMInfo->pmeta_fd, 0, 0, 0);
+    gstVMeta->stride[3] = pPMEMInfo->pmeta_fd;
 #else
-  GST_DEBUG_OBJECT(self, "to add ionbufmeta: size %u, offset %u and fd %d",
-      pPMEMInfo->size, pPMEMInfo->offset, va_info->fd);
-  dstmeta = gst_buffer_add_ionbuf_meta (buf, va_info->fd,
-              pPMEMInfo->offset, pPMEMInfo->size, FALSE);
+    gstVMeta->stride[3] = -1;
 #endif
-  if (!dstmeta) {
-    GST_ERROR_OBJECT (self,
-        "Addition of ionBufInfo metadata to gstbuffer %p failed", buf);
-    goto invalid_meta;
+    GST_INFO_OBJECT (self, "Add ion/gbm dup fd %d, meta fd %d, sz %d with signature QaUT in GstVideoMeta for gstbuf %p", gstVMeta->stride[2], gstVMeta->stride[3], gstVMeta->offset[3], buf);
+  }else{
+    GST_ERROR_OBJECT (self, "Add ion/gbm GstVideoMeta failed for gstbuf %p!", buf);
   }
 
   return buf;

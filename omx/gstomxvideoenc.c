@@ -36,7 +36,6 @@
 #include "gstomxvideo.h"
 #include "gstomxvideoenc.h"
 #include "OMX_QCOMExtns.h"
-#include <gst/ionbuf/gstionbuf_meta.h>
 #include <gbm_priv.h>
 
 #ifndef ALIGN
@@ -3241,6 +3240,8 @@ _process_input_crop_metadata (GstOMXVideoEnc * self, OMX_BUFFERHEADERTYPE *pOmxB
 }
 #endif
 
+#define SIG_OF_QVMETA(vmeta)  (unsigned int)((vmeta)->offset[2])
+#define FD_OF_QVMETA(vmeta)   (int)((vmeta)->stride[2])
 static gboolean
 gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
     GstOMXBuffer * outbuf)
@@ -3254,15 +3255,19 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
   if(self->enc_share_frame_buffer) {
     OMX_S32 nFds = 1;
     OMX_S32 nInts = 3;
-    GstIonBufFdMeta *meta = gst_buffer_get_ionfd_meta(inbuf);
+    GstVideoMeta *QVMeta = gst_buffer_get_video_meta(inbuf);
     gsize offset = 0;
     gsize maxsize = 0;
     gsize size = 0;
-    GST_DEBUG_OBJECT (self, "meta %p", meta);
+    GST_DEBUG_OBJECT (self, "QVMeta %p", QVMeta);
     MetaBuffer *pMetaBuffer = (MetaBuffer *)(outbuf->omx_buf->pBuffer);
     NativeHandle* pMetaHandle = NULL;
-    if (!meta || !pMetaBuffer) {
-      GST_ERROR_OBJECT (self, "meta %p pMetaBuffer %p", meta, pMetaBuffer);
+    if (!QVMeta || !pMetaBuffer) {
+      GST_ERROR_OBJECT (self, "QVMeta %p pMetaBuffer %p", QVMeta, pMetaBuffer);
+      return FALSE;
+    }
+    if (SIG_OF_QVMETA(QVMeta) != GST_MAKE_FOURCC('Q','a','U','T')) {
+      GST_ERROR_OBJECT (self, "Not found QaUT signature on input frame gstbuf %p GstVideoMeta %p, couldn't share frame buf", inbuf, QVMeta);
       return FALSE;
     }
     pMetaHandle = pMetaBuffer->meta_handle;
@@ -3275,7 +3280,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
     pMetaHandle->version = sizeof(NativeHandle);
     pMetaHandle->numFds = nFds;
     pMetaHandle->numInts = nInts;
-    pMetaHandle->data[0] = meta->fd;
+    pMetaHandle->data[0] = FD_OF_QVMETA(QVMeta);
     pMetaHandle->data[1] = 0; //offset
     pMetaHandle->data[2] = maxsize > size ? maxsize: size;
     pMetaHandle->data[3] = ITUR601; //TODO: will investigate this parameter's impact later
