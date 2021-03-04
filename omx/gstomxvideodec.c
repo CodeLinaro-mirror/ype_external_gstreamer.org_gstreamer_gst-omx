@@ -64,6 +64,8 @@
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_dec_debug_category
 
+static G_DEFINE_QUARK (dup_out_buffer, gst_dup_buffer_qdata);
+
 #include <unistd.h>
 #include <sys/mman.h>
 typedef struct _GstVaInfo {
@@ -3895,6 +3897,9 @@ _omx_outstanding_bufs_retrieve (GstOMXVideoDec *self)
     GstBuffer *buf = _get_gst_buffer_from_last_buffer (self);
     if (buf) {
       GST_BUFFER_PTS (buf) = GST_CLOCK_TIME_NONE;
+      gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (buf),
+        gst_dup_buffer_qdata_quark(), buf, NULL);
+
       flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), buf);
       if (GST_FLOW_OK != flow_ret)
         GST_WARNING_OBJECT (self, "push buffer failed for %s",
