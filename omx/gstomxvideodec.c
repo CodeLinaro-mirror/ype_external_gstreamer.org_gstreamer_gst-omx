@@ -2127,7 +2127,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         frame->output_buffer = _omx_out_buffer_create (self, buf);
 
         buf = NULL;
-        if (!GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
+        if (frame->output_buffer && !GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
           frame->output_buffer = gst_buffer_ref (frame->output_buffer);
 #ifdef GST_VDEC_PUSH_EVENT_API_EXPOSED
           for (cur = frame->events; cur; ) {
