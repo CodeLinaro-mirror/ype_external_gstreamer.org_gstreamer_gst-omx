@@ -1646,7 +1646,7 @@ gst_omx_video_dec_reconfigure_output_port (GstOMXVideoDec * self)
           gst_video_decoder_set_interlaced_output_state (GST_VIDEO_DECODER
           (self), GST_VIDEO_FORMAT_RGBA, interlace_mode,
           rect.nWidth, frame_height, self->input_state);
-
+      g_assert(state);
       /* at this point state->caps is NULL */
       if (state->caps)
         gst_caps_unref (state->caps);
