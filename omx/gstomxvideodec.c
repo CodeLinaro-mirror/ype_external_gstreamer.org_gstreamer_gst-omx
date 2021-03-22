@@ -1543,7 +1543,7 @@ gst_omx_video_dec_reconfigure_output_port (GstOMXVideoDec * self)
       state = gst_video_decoder_set_output_state (GST_VIDEO_DECODER (self),
           GST_VIDEO_FORMAT_RGBA, rect.nWidth,
           rect.nHeight, self->input_state);
-
+      g_assert(state);
       /* at this point state->caps is NULL */
       if (state->caps)
         gst_caps_unref (state->caps);
