@@ -24,9 +24,16 @@
 #include "config.h"
 #endif
 
+#include <sys/mman.h>
+#include "OMX_QCOMExtns.h"
 #include "gstomxbufferpool.h"
 
 #include <gst/allocators/gstdmabuf.h>
+#ifdef VIDC_TARGET_USES_GKI
+#include <vidc/media/msm_media_info.h>
+#else
+#include <media/msm_media_info.h>
+#endif
 
 GST_DEBUG_CATEGORY_STATIC (gst_omx_buffer_pool_debug_category);
 #define GST_CAT_DEFAULT gst_omx_buffer_pool_debug_category
@@ -441,20 +448,32 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
     pool->need_copy = FALSE;
   } else {
     GstMemory *mem;
+    gpointer data;
+    OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
+
     const guint nstride = pool->port->port_def.format.video.nStride;
     const guint nslice = pool->port->port_def.format.video.nSliceHeight;
     gsize offset[GST_VIDEO_MAX_PLANES] = { 0, };
     gint stride[GST_VIDEO_MAX_PLANES] = { nstride, 0, };
+    GstVideoInfo *vinfo = &pool->video_info;
 
     if (pool->output_mode == GST_OMX_BUFFER_MODE_DMABUF) {
       gint fd;
       GstMapInfo map;
+#ifdef _QTI_DMABUFFER_MODE_
+      pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
+           ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)omx_buf->omx_buf->pPlatformPrivate)->entryList->entry;
 
+      if (!pPMEMInfo) {
+        GST_ERROR_OBJECT (pool, "Read of ionBufInfo from port buffer failed for DMABUF mode.");
+        return GST_FLOW_ERROR;
+      }
+      fd = pPMEMInfo->pmem_fd;
+#else
       fd = GPOINTER_TO_INT (omx_buf->omx_buf->pBuffer);
-
-      mem =
-          gst_dmabuf_allocator_alloc (pool->allocator, fd,
-          omx_buf->omx_buf->nAllocLen);
+#endif
+      mem = gst_dmabuf_allocator_alloc_with_flags(pool->allocator, fd, pPMEMInfo->size,
+      GST_FD_MEMORY_FLAG_KEEP_MAPPED);
 
       if (!gst_caps_features_contains (gst_caps_get_features (pool->caps, 0),
               GST_CAPS_FEATURE_MEMORY_DMABUF)) {
@@ -492,12 +511,25 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
         stride[2] = nstride / 2;
         offset[2] = offset[1] + (stride[1] * nslice / 2);
         break;
-      case GST_VIDEO_FORMAT_NV12:
       case GST_VIDEO_FORMAT_NV12_10LE32:
       case GST_VIDEO_FORMAT_NV16:
       case GST_VIDEO_FORMAT_NV16_10LE32:
         stride[1] = nstride;
         offset[1] = offset[0] + stride[0] * nslice;
+         break;
+      case GST_VIDEO_FORMAT_NV12:
+        stride[0] = stride[1] =
+           VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
+        offset[0] = 0;
+        offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
+           GST_VIDEO_INFO_HEIGHT (vinfo));
+        break;
+      case GST_VIDEO_FORMAT_NV12_UBWC:
+        stride[0] = stride[1] =
+           VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
+        offset[0] = 0;
+        offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC,
+           GST_VIDEO_INFO_HEIGHT (vinfo));
         break;
       default:
         g_assert_not_reached ();
@@ -537,11 +569,27 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
       /* We always add the videometa. It's the job of the user
        * to copy the buffer if pool->need_copy is TRUE
        */
-      gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
-          GST_VIDEO_INFO_FORMAT (&pool->video_info),
-          GST_VIDEO_INFO_WIDTH (&pool->video_info),
-          GST_VIDEO_INFO_HEIGHT (&pool->video_info),
-          GST_VIDEO_INFO_N_PLANES (&pool->video_info), offset, stride);
+      GstVideoMeta * gstVMeta = NULL;
+      gstVMeta =
+         gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
+           GST_VIDEO_INFO_FORMAT (&pool->video_info),
+           GST_VIDEO_INFO_WIDTH (&pool->video_info),
+           GST_VIDEO_INFO_HEIGHT (&pool->video_info),
+           GST_VIDEO_INFO_N_PLANES (&pool->video_info), offset, stride);
+      if (gstVMeta) {
+        gstVMeta->offset[2] = GST_MAKE_FOURCC('Q', 'a','U','T');
+        gstVMeta->offset[3] = pPMEMInfo->size;
+        gstVMeta->stride[2] = pPMEMInfo->pmem_fd;
+#ifdef USE_GBM
+        gstVMeta->stride[3] = pPMEMInfo->pmeta_fd;
+#else
+        gstVMeta->stride[3] = -1;
+#endif
+        GST_INFO_OBJECT (pool,"Add ion-gbm fd %d, meta fd %d, sz %d with signature QaUT in GstVideoMeta\n", pPMEMInfo->pmem_fd, gstVMeta->stride[3], pPMEMInfo->size);
+      } else {
+        GST_ERROR_OBJECT (pool, "gst_buffer_add_video_meta_full() fail, ret NULL");
+        return GST_FLOW_ERROR;
+      }
     }
   }
 
@@ -573,7 +621,7 @@ gst_omx_buffer_pool_free_buffer (GstBufferPool * bpool, GstBuffer * buffer)
       buffer);
 }
 
-static GstBuffer *
+GstBuffer *
 find_buffer_from_omx_buffer (GstOMXBufferPool * pool, GstOMXBuffer * omx_buf)
 {
   guint i;

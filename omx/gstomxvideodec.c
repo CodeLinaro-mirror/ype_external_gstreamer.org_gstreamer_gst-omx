@@ -318,6 +318,72 @@ create_fail:
 
 #endif
 
+#ifdef _QTI_DMABUFFER_MODE_
+static gboolean update_output_buffer (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer, GstBuffer *out_buf)
+{
+  GstVideoCodecState *state;
+  GstVideoInfo *vinfo;
+  OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
+  if (pBuffer == NULL)
+    return FALSE;
+
+  state =
+    gst_video_decoder_get_output_state (GST_VIDEO_DECODER (dec));
+  if (state)
+    vinfo = &state->info;
+  else{
+    g_warn_if_fail(FALSE && "state should not be NULL here!");
+    return FALSE;
+  }
+  pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
+    ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)pBuffer->omx_buf->pPlatformPrivate)->entryList->entry;
+
+  if (!pPMEMInfo) {
+    GST_ERROR_OBJECT (dec, "Read of ionBufInfo from port buffer failed.");
+    return FALSE;
+  }
+
+  /* MSM:8996- Update the "ion_buf_size" field using the "nFilledLen".
+  * Ideally its expected to get updated from the underlying decoder.
+  */
+  pPMEMInfo->size = pBuffer->omx_buf->nFilledLen;
+
+  if ((dec->width != vinfo->width) || (dec->height != vinfo->height)) {
+
+    GST_DEBUG_OBJECT (dec, "resolution changed width:%d->%d height:%d->%d", dec->width, vinfo->width, dec->height, vinfo->height);
+    if (dec->width != 0 || dec->height != 0) {
+      GST_BUFFER_PTS (out_buf) = GST_CLOCK_TIME_NONE;
+      dec->video_info_changed = TRUE;
+    } else {
+      GST_BUFFER_PTS (out_buf) =
+      gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
+        OMX_TICKS_PER_SECOND);
+    }
+
+    dec->width = vinfo->width;
+    dec->height = vinfo->height;
+  } else {
+    GST_BUFFER_PTS (out_buf) =
+      gst_util_uint64_scale (pBuffer->omx_buf->nTimeStamp, GST_SECOND,
+        OMX_TICKS_PER_SECOND);
+  }
+
+  if (pBuffer->omx_buf->nTickCount != 0)
+    GST_BUFFER_DURATION (out_buf) =
+      gst_util_uint64_scale (pBuffer->omx_buf->nTickCount, GST_SECOND,
+        OMX_TICKS_PER_SECOND);
+
+  GST_DEBUG_OBJECT (dec,
+    "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
+    GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
+
+done:
+  gst_video_codec_state_unref (state);
+  return TRUE;
+
+}
+#endif
+
 static void
 gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     const GValue * value, GParamSpec * pspec)
@@ -552,6 +618,10 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GST_DEBUG_OBJECT (self, "Configure decoder output to export dmabuf");
   self->dmabuf = gst_omx_port_set_dmabuf (self->dec_out_port, TRUE);
+#endif
+
+#ifdef _QTI_DMABUFFER_MODE_
+ self->dmabuf = TRUE;
 #endif
 
   if (!self->dec_in_port || !self->dec_out_port)
@@ -1044,7 +1114,11 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
 
   pool = gst_video_decoder_get_buffer_pool (GST_VIDEO_DECODER (self));
   /* do not use out_port_pool */
+#ifdef _QTI_DMABUFFER_MODE_
+  if (pool) {
+#else
   if (FALSE) {
+#endif
     GstAllocator *allocator;
 
     config = gst_buffer_pool_get_config (pool);
@@ -1073,6 +1147,8 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
     } else {
       min = max;
     }
+
+    min = max = port->port_def.nBufferCountMin;
 
     add_videometa = gst_buffer_pool_config_has_option (config,
         GST_BUFFER_POOL_OPTION_VIDEO_META);
@@ -1876,6 +1952,101 @@ gst_omx_video_dec_pause_loop (GstOMXVideoDec * self, GstFlowReturn flow_ret)
   self->started = FALSE;
   g_mutex_unlock (&self->drain_lock);
 }
+#ifdef _QTI_DMABUFFER_MODE_
+static OMX_ERRORTYPE
+gst_omx_video_dec_allocate_outport_omx_buffers (GstOMXVideoDec * self)
+{
+  OMX_ERRORTYPE err = OMX_ErrorNone;
+  GstOMXPort *port;
+  GstBufferPool *pool;
+  GstStructure *config;
+  gboolean add_videometa = FALSE;
+  GstCaps *caps = NULL;
+  guint min = 0, max = 0;
+  port = self->dec_out_port;
+
+  pool = gst_video_decoder_get_buffer_pool (GST_VIDEO_DECODER (self));
+  /* do not use out_port_pool */
+  if (pool) {
+    GstAllocator *allocator;
+
+    config = gst_buffer_pool_get_config (pool);
+    if (!gst_buffer_pool_config_get_params (config, &caps, NULL, &min, &max)) {
+      GST_ERROR_OBJECT (self, "Can't get buffer pool params");
+      gst_structure_free (config);
+      err = OMX_ErrorUndefined;
+      goto done;
+    }
+    if (!gst_buffer_pool_config_get_allocator (config, &allocator, NULL)) {
+      GST_ERROR_OBJECT (self, "Can't get buffer pool allocator");
+      gst_structure_free (config);
+      err = OMX_ErrorUndefined;
+      goto done;
+    }
+
+    add_videometa = gst_buffer_pool_config_has_option (config,
+        GST_BUFFER_POOL_OPTION_VIDEO_META);
+    gst_structure_free (config);
+    caps = caps ? gst_caps_ref (caps) : NULL;
+
+    GST_DEBUG_OBJECT (self, "Trying to use pool %p with caps %" GST_PTR_FORMAT
+        " and memory type %s", pool, caps,
+        (allocator ? allocator->mem_type : "(null)"));
+  } else {
+    gst_caps_replace (&caps, NULL);
+    GST_ERROR_OBJECT (self, "No pool available, not negotiated yet");
+  }
+  /*to match the omx buffer allocation */
+  min = max = port->port_def.nBufferCountActual;
+
+  if (caps)
+    self->out_port_pool =
+        gst_omx_buffer_pool_new (GST_ELEMENT_CAST (self), self->dec, port,
+        self->dmabuf ? GST_OMX_BUFFER_MODE_DMABUF :
+        GST_OMX_BUFFER_MODE_SYSTEM_MEMORY);
+
+
+  if (caps) {
+    config = gst_buffer_pool_get_config (self->out_port_pool);
+
+    if (add_videometa)
+      gst_buffer_pool_config_add_option (config,
+          GST_BUFFER_POOL_OPTION_VIDEO_META);
+
+    gst_buffer_pool_config_set_params (config, caps,
+        self->dec_out_port->port_def.nBufferSize, min, max);
+
+    if (!gst_buffer_pool_set_config (self->out_port_pool, config)) {
+      GST_INFO_OBJECT (self, "Failed to set config on internal pool");
+      gst_object_unref (self->out_port_pool);
+      self->out_port_pool = NULL;
+      goto done;
+    }
+
+    /* This now allocates all the buffers */
+    if (!gst_buffer_pool_set_active (self->out_port_pool, TRUE)) {
+      GST_INFO_OBJECT (self, "Failed to activate internal pool");
+      gst_object_unref (self->out_port_pool);
+      self->out_port_pool = NULL;
+    }
+  } else if (self->out_port_pool) {
+    gst_object_unref (self->out_port_pool);
+    self->out_port_pool = NULL;
+  }
+
+done:
+  if (!self->out_port_pool && err == OMX_ErrorNone)
+    GST_DEBUG_OBJECT (self,
+        "Not using our internal pool and copying buffers for downstream");
+
+  if (caps)
+    gst_caps_unref (caps);
+  if (pool)
+    gst_object_unref (pool);
+
+  return err;
+}
+#endif
 
 static void
 gst_omx_video_dec_loop (GstOMXVideoDec * self)
@@ -1908,7 +2079,7 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
 
   if (!gst_pad_has_current_caps (GST_VIDEO_DECODER_SRC_PAD (self)) ||
       acq_return == GST_OMX_ACQUIRE_BUFFER_RECONFIGURE ||
-	  acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED) {
+      acq_return == GST_OMX_ACQUIRE_BUFFER_RECT_CHANGED ) {
     GstVideoCodecState *state;
     OMX_PARAM_PORTDEFINITIONTYPE port_def;
     GstVideoFormat format;
@@ -1988,8 +2159,13 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         gst_video_codec_state_unref (state);
         goto caps_failed;
       }
-
+#ifdef _QTI_DMABUFFER_MODE_
+      /*allocate omx buffer to match the output buffers*/
+      if (!self->out_port_pool && self->dmabuf)
+        gst_omx_video_dec_allocate_outport_omx_buffers (self);
+#endif
       gst_video_codec_state_unref (state);
+
 
       GST_VIDEO_DECODER_STREAM_UNLOCK (self);
     }
@@ -2065,7 +2241,9 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         outbuf =
             copy_frame (&GST_OMX_BUFFER_POOL (self->out_port_pool)->video_info,
             outbuf);
-
+#ifdef _QTI_DMABUFFER_MODE_
+      update_output_buffer (self, buf, outbuf);
+#endif
       buf = NULL;
     } else {
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
@@ -2116,11 +2294,36 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
             outbuf);
 
       frame->output_buffer = outbuf;
-
+#ifdef _QTI_DMABUFFER_MODE_
+      update_output_buffer (self, buf, outbuf);
+      buf = NULL;
+      if (frame->output_buffer && !GST_CLOCK_TIME_IS_VALID(frame->output_buffer->pts) && self->video_info_changed) {
+        frame->output_buffer = gst_buffer_ref (frame->output_buffer);
+#ifdef GST_VDEC_PUSH_EVENT_API_EXPOSED
+        for (cur = frame->events; cur; ) {
+          event = (GstEvent*) cur->data;
+          if (GST_EVENT_TYPE (event) == GST_EVENT_SEGMENT) {
+            GST_DEBUG_OBJECT (self, "Push the cached segment event before pushing new buffer");
+            gst_video_decoder_push_event (GST_VIDEO_DECODER (self), event);
+            frame->events = g_list_delete_link (frame->events, cur);
+            break;
+          }
+          cur = g_list_next (cur);
+        }
+#endif
+        self->video_info_changed = FALSE;
+        flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), frame->output_buffer);
+        gst_video_decoder_release_frame (GST_VIDEO_DECODER (self), frame);
+      } else {
+        flow_ret =
+          gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
+      }
+#else
       flow_ret =
           gst_video_decoder_finish_frame (GST_VIDEO_DECODER (self), frame);
-      frame = NULL;
       buf = NULL;
+#endif
+      frame = NULL;
     } else {
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
       if (buf->omx_buf) {
@@ -3303,7 +3506,7 @@ gst_omx_video_dec_handle_frame (GstVideoDecoder * decoder,
           goto too_large_codec_data;
         }
 
-        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);;
+        buf->omx_buf->nFilledLen = gst_buffer_get_size (codec_data);
         gst_buffer_extract (codec_data, 0,
             buf->omx_buf->pBuffer + buf->omx_buf->nOffset,
             buf->omx_buf->nFilledLen);
@@ -3734,12 +3937,28 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   GstVaInfo *va_info = NULL;
   GstOMXBuffer *last_buffer = NULL;
   OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
+#ifdef _QTI_DMABUFFER_MODE_
+  GstBuffer *lastgstbuf;
+  GstMemory *mem;
+  GstMapInfo map;
+  GstMemory *memory = NULL;
+#endif
 
   last_buffer = (GstOMXBuffer *) g_list_nth_data (self->outstanding_bufs, 0);
   pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
                     ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
                     last_buffer->omx_buf->pPlatformPrivate)->entryList->entry;
-
+#ifdef _QTI_DMABUFFER_MODE_
+  lastgstbuf = find_buffer_from_omx_buffer (self->out_port_pool, last_buffer);
+  memory = gst_buffer_get_memory (lastgstbuf, 0);
+  gst_memory_map (memory, &map, GST_MAP_READ);
+  data = map.data;
+  GST_DEBUG_OBJECT (self,
+       "last dmabuf hold by downstream lastgstbuf %p", lastgstbuf);
+  gst_memory_unmap (memory, &map);
+   if (memory)
+  gst_memory_unref (memory);
+#else
   data = mmap (NULL, pPMEMInfo->size, PROT_READ | PROT_WRITE,
                 MAP_SHARED, pPMEMInfo->pmem_fd, pPMEMInfo->offset);
   if (MAP_FAILED == data) {
@@ -3747,6 +3966,7 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
         pPMEMInfo->pmem_fd, pPMEMInfo->size, g_strerror (errno));
     goto map_fail;
   }
+#endif
 
   va_info = g_malloc (sizeof (GstVaInfo));
   if (!va_info) {
@@ -3756,13 +3976,20 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   va_info->data = data;
   va_info->size = pPMEMInfo->size;
   va_info->fd = dup (pPMEMInfo->pmem_fd);
+#ifdef _QTI_DMABUFFER_MODE_
+  mem = gst_dmabuf_allocator_alloc_with_flags (GST_OMX_BUFFER_POOL (self->out_port_pool)->allocator,
+             va_info->fd, pPMEMInfo->size, GST_FD_MEMORY_FLAG_KEEP_MAPPED);
+  buf = gst_buffer_new ();
+  gst_buffer_append_memory (buf, mem);
+#else
   buf = gst_buffer_new_wrapped_full (0, data,
-                pPMEMInfo->size, pPMEMInfo->offset,
-                pPMEMInfo->size, va_info, _gbm_buffer_destroy);
+             pPMEMInfo->size, pPMEMInfo->offset,
+             pPMEMInfo->size, va_info, _gbm_buffer_destroy);
   if (!buf) {
     GST_ERROR_OBJECT (self, "failed to create a gstbuffer");
     goto creation_fail;
   }
+#endif
 
   gst_omx_port_get_port_definition (self->dec_out_port, &out_port_def);
   width = out_port_def.format.video.nFrameWidth;
@@ -3874,6 +4101,8 @@ _omx_outstanding_bufs_retrieve (GstOMXVideoDec *self)
     GstBuffer *buf = _get_gst_buffer_from_last_buffer (self);
     if (buf) {
       GST_BUFFER_PTS (buf) = GST_CLOCK_TIME_NONE;
+      GST_BUFFER_FLAG_SET (buf, GST_BUFFER_FLAG_NON_DROPPABLE);
+
       flow_ret = gst_pad_push (GST_VIDEO_DECODER_SRC_PAD (self), buf);
       if (GST_FLOW_OK != flow_ret)
         GST_WARNING_OBJECT (self, "push buffer failed for %s",
