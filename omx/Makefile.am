@@ -28,11 +28,6 @@ VP9_C_FILES=gstomxvp9dec.c
 VP9_H_FILES=gstomxvp9dec.h
 endif
 
-if ENABLE_ENCODER_HEIC
-HEIC_C_FILES=gstomxheicenc.c
-HEIC_H_FILES=gstomxheicenc.h
-endif
-
 libgstomx_la_SOURCES = \
 	gstomx.c \
 	gstomxbufferpool.c \
@@ -53,7 +48,6 @@ libgstomx_la_SOURCES = \
 	$(THEORA_C_FILES) \
 	$(H265_C_FILES) \
 	$(VP9_C_FILES) \
-	$(HEIC_C_FILES) \
 	gstomxmpeg4videoenc.c \
 	gstomxh264enc.c \
 	gstomxh263enc.c \
@@ -86,7 +80,6 @@ noinst_HEADERS = \
 	$(THEORA_H_FILES) \
 	$(H265_H_FILES) \
 	$(VP9_H_FILES) \
-	$(HEIC_H_FILES) \
 	gstomxmpeg4videoenc.h \
 	gstomxh264enc.h \
 	gstomxh263enc.h \

@@ -1,7 +1,5 @@
 option('header_path', type : 'string', value : '',
     description : 'An extra include directory to find the OpenMax headers')
-option('enable-encoder-heic', type : 'string', value : '',
-    description : 'enable encoder heic')
 option('kernel_path', type : 'string', value : '',
     description : 'An extra include directory to find the kernel headers')
 option('staging_inc_path', type : 'string', value : '',

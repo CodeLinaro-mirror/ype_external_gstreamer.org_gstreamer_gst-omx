@@ -2988,10 +2988,9 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
     out_port_def.format.video.nFrameWidth = port_def.format.video.nFrameWidth;
     out_port_def.format.video.nFrameHeight = port_def.format.video.nFrameHeight;
     out_port_def.format.video.xFramerate = (port_def.format.video.xFramerate)*65536;//convert to Q16, seems port_def.format.video.xFramerate only consider integer fps
-    if (gst_omx_port_update_port_definition (self->enc_out_port,
-    &out_port_def) != OMX_ErrorNone)
+    if (gst_omx_port_update_port_definition (self->enc_out_port, &out_port_def) != OMX_ErrorNone)
       return FALSE;
-    }
+  }
 #ifdef USE_OMX_TARGET_RPI
   /* aspect ratio */
   {
@@ -3943,10 +3942,8 @@ gst_omx_video_enc_drain (GstOMXVideoEnc * self)
     return GST_FLOW_ERROR;
   }
   GST_DEBUG_OBJECT (self, "Waiting until component is drained");
-  if (self->downstream_flow_ret != GST_FLOW_FLUSHING) {
-    g_cond_wait (&self->drain_cond, &self->drain_lock);
-  }
-  GST_DEBUG_OBJECT (self, "Drained component flow ret:%s", gst_flow_get_name (self->downstream_flow_ret));
+  g_cond_wait (&self->drain_cond, &self->drain_lock);
+  GST_DEBUG_OBJECT (self, "Drained component");
   g_mutex_unlock (&self->drain_lock);
   GST_VIDEO_ENCODER_STREAM_LOCK (self);
 

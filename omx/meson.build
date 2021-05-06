@@ -47,10 +47,6 @@ if have_omx_hevc
   omx_sources += 'gstomxh265dec.c'
 endif
 
-if omx_enable_encoder_heic == 'yes'
-  omx_sources += 'gstomxheicenc.c'
-endif
-
 optional_deps = []
 if gstgl_dep.found()
   optional_deps += gstgl_dep

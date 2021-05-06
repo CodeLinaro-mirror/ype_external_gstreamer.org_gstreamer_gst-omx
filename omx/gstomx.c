@@ -50,9 +50,6 @@
 #include "gstomxanalogaudiosink.h"
 #include "gstomxhdmiaudiosink.h"
 #include "gstomxvp9dec.h"
-#if _ENABLE_ENCODER_HEIC_
-#include "gstomxheicenc.h"
-#endif
 
 GST_DEBUG_CATEGORY (gstomx_debug);
 #define GST_CAT_DEFAULT gstomx_debug
@@ -3616,9 +3613,6 @@ static const GGetTypeFunction types[] = {
 #endif
 #ifdef HAVE_VP9
       , gst_omx_vp9_dec_get_type
-#endif
-#if _ENABLE_ENCODER_HEIC_
-      , gst_omx_heic_enc_get_type
 #endif
 };
 

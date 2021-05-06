@@ -5,7 +5,7 @@ dnl please read gstreamer/docs/random/autotools before changing this file
 dnl initialize autoconf
 dnl releases only do -Wall, git and prerelease does -Werror too
 dnl use a three digit version number for releases, and four for git/prerelease
-AC_INIT(GStreamer OpenMAX Plug-ins, 1.16.2,
+AC_INIT(GStreamer OpenMAX Plug-ins, 1.16.3,
     http://bugzilla.gnome.org/enter_bug.cgi?product=GStreamer,
     gst-omx)
 
@@ -45,10 +45,10 @@ AC_DEFINE_UNQUOTED(GST_API_VERSION, "$GST_API_VERSION",
   [GStreamer API Version])
 
 AG_GST_LIBTOOL_PREPARE
-AS_LIBTOOL(GST, 1602, 0, 1602)
+AS_LIBTOOL(GST, 1603, 0, 1603)
 
 dnl *** required versions of GStreamer stuff ***
-GST_REQ=1.16.2
+GST_REQ=1.16.3
 
 dnl *** autotools stuff ****
 
@@ -398,17 +398,6 @@ AC_CHECK_MEMBER([PrependSPSPPSToIDRFramesParams.bEnable],
 AM_CONDITIONAL(NO_DEF_SPSPPSPAR, test "x$NO_DEF_SPSPPSPAR" = "xyes")
 if test "x$ac_cv_omx_target" = "xzynqultrascaleplus"; then
     AC_CHECK_HEADER([OMX_Allegro.h], [], [AC_ERROR([Need Allegro OMX headers to build for Zynq UltraScale+. Use --with-omx-header-path= argument to specify the path of those headers.])], [AC_INCLUDES_DEFAULT])
-fi
-
-AC_ARG_ENABLE([enable_encoder_heic],
-        AC_HELP_STRING([--enable-encoder-heic],
-                [Enable conditional compile [default=no]]),
-        [enable_encoder_heic="${enableval}"])
-
-
-AM_CONDITIONAL(ENABLE_ENCODER_HEIC, [test "x$enable_encoder_heic" = "xyes"])
-if test "x$enable_encoder_heic" = "xyes"; then
-AC_DEFINE(_ENABLE_ENCODER_HEIC_, 1, [support encoder heic])
 fi
 
 dnl *** set variables based on configure arguments ***
