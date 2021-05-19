@@ -619,9 +619,10 @@ gst_omx_buffer_pool_acquire_buffer (GstBufferPool * bpool,
          * from the qdata */
         omx_buf = ((GstOMXMemory *) mem)->buf;
       }
-
-      mem->size = omx_buf->omx_buf->nFilledLen;
-      mem->offset = omx_buf->omx_buf->nOffset;
+      if (omx_buf && omx_buf->omx_buf) {
+        mem->size = omx_buf->omx_buf->nFilledLen;
+        mem->offset = omx_buf->omx_buf->nOffset;
+      }
     }
   } else {
     /* Acquire any buffer that is available to be filled by upstream */
@@ -658,7 +659,7 @@ gst_omx_buffer_pool_release_buffer (GstBufferPool * bpool, GstBuffer * buffer)
 
   if (gst_buffer_pool_is_active (bpool)) {
     omx_buf = gst_omx_buffer_get_omx_buf (buffer);
-    if (pool->port->port_def.eDir == OMX_DirOutput && !omx_buf->used &&
+    if (pool->port->port_def.eDir == OMX_DirOutput && omx_buf && !omx_buf->used &&
         !pool->deactivated) {
       /* Release back to the port, can be filled again */
       err = gst_omx_port_release_buffer (pool->port, omx_buf);
