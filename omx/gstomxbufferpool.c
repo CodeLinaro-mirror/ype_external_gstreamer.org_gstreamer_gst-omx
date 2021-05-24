@@ -578,14 +578,14 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
            GST_VIDEO_INFO_N_PLANES (&pool->video_info), offset, stride);
       if (gstVMeta) {
         gstVMeta->offset[2] = GST_MAKE_FOURCC('Q', 'a','U','T');
-        gstVMeta->offset[3] = pPMEMInfo->size;
-        gstVMeta->stride[2] = pPMEMInfo->pmem_fd;
+        gstVMeta->offset[3] = pPMEMInfo ? pPMEMInfo->size : 0;
+        gstVMeta->stride[2] = pPMEMInfo ? pPMEMInfo->pmem_fd : -1;
 #ifdef USE_GBM
-        gstVMeta->stride[3] = pPMEMInfo->pmeta_fd;
+        gstVMeta->stride[3] = pPMEMInfo ? pPMEMInfo->pmeta_fd: -1;
 #else
         gstVMeta->stride[3] = -1;
 #endif
-        GST_INFO_OBJECT (pool,"Add ion-gbm fd %d, meta fd %d, sz %d with signature QaUT in GstVideoMeta\n", pPMEMInfo->pmem_fd, gstVMeta->stride[3], pPMEMInfo->size);
+        GST_INFO_OBJECT (pool,"Add ion-gbm fd %d, meta fd %d, sz %d with signature QaUT in GstVideoMeta\n", gstVMeta->stride[2], gstVMeta->stride[3], gstVMeta->offset[3]);
       } else {
         GST_ERROR_OBJECT (pool, "gst_buffer_add_video_meta_full() fail, ret NULL");
         return GST_FLOW_ERROR;
