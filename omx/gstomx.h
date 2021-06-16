@@ -453,6 +453,8 @@ struct _GstOMXClassData {
   GstOmxComponentType type;
 };
 
+gboolean          gst_omx_caps_has_compression (const GstCaps * caps, const gchar * compression);
+
 GKeyFile *        gst_omx_get_configuration (void);
 
 const gchar *     gst_omx_error_to_string (OMX_ERRORTYPE err);

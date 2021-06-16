@@ -524,20 +524,6 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
         offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
            GST_VIDEO_INFO_HEIGHT (vinfo));
         break;
-      case GST_VIDEO_FORMAT_NV12_UBWC:
-        stride[0] = stride[1] =
-           VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
-        offset[0] = 0;
-        offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC,
-           GST_VIDEO_INFO_HEIGHT (vinfo));
-        break;
-     case GST_VIDEO_FORMAT_NV12_10LE32_UBWC:
-        stride[0] = stride[1] =
-           VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
-        offset[0] = 0;
-        offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC,
-            GST_VIDEO_INFO_HEIGHT (vinfo));
-        break;
       default:
         g_assert_not_reached ();
         break;

@@ -215,11 +215,10 @@ static guint64* attach_new_modifier(GstOMXVideoDec* dec, GstBuffer* gstbuf, GstV
     gbmbuf_info.width = GST_VIDEO_INFO_WIDTH (vinfo);
     switch (GST_VIDEO_INFO_FORMAT (vinfo)) {
       case GST_VIDEO_FORMAT_NV12:
-      case GST_VIDEO_FORMAT_NV12_UBWC:
         gbmbuf_info.format = GBM_FORMAT_NV12;
         break;
-      case GST_VIDEO_FORMAT_NV12_10LE32_UBWC:
-        gbmbuf_info.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;
+      case GST_VIDEO_FORMAT_NV12_10LE32:
+        gbmbuf_info.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;//decoder TP10 always should have ubwc
         break;
       default:
         gbmbuf_info.format = GBM_FORMAT_NV12;
@@ -326,18 +325,20 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 
     /* only add videometa on the buffer for NV12 for later map */
     if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
-      strides[0] = strides[1] =
-          VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
-      offsets[0] = 0;
-      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
-          GST_VIDEO_INFO_HEIGHT (vinfo));
-    }else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC) {
+      if (!dec->isubwc) {
+        strides[0] = strides[1] =
+            VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
+        offsets[0] = 0;
+        offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
+            GST_VIDEO_INFO_HEIGHT (vinfo));
+      } else {
       strides[0] = strides[1] =
           VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
       offsets[0] = 0;
       offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC,
           GST_VIDEO_INFO_HEIGHT (vinfo));
-    }else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_10LE32_UBWC) {
+      }
+    } else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_10LE32 && dec->isubwc) {
       strides[0] = strides[1] =
           VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
       offsets[0] = 0;
@@ -562,6 +563,8 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
 
   klass->cdata.type = GST_OMX_COMPONENT_TYPE_FILTER;
   klass->cdata.default_src_template_caps =
+     GST_VIDEO_CAPS_MAKE_WITH_FEATURES (GST_CAPS_FEATURE_MEMORY_DMABUF,
+            "{ NV12 }") ";"
 #if defined (HAVE_GST_GL)
       GST_VIDEO_CAPS_MAKE_WITH_FEATURES (GST_CAPS_FEATURE_MEMORY_GL_MEMORY,
       "RGBA") "; "
@@ -2311,6 +2314,9 @@ gst_omx_video_dec_loop (GstOMXVideoDec * self)
         gst_video_codec_state_unref (state);
         goto caps_failed;
       }
+
+  GST_DEBUG_OBJECT (self, "decoder state caps: %" GST_PTR_FORMAT,
+      state->caps);
 #ifdef _QTI_DMABUFFER_MODE_
       /*allocate omx buffer to match the output buffers*/
       if (!self->out_port_pool && self->dmabuf)
@@ -2792,6 +2798,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
   GstVideoFormat format;
   GstStructure *s;
   const gchar *format_str;
+  gboolean isubwc = FALSE;
 
   GST_DEBUG_OBJECT (self, "Trying to negotiate a video format with downstream");
 
@@ -2807,7 +2814,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
       gst_omx_video_get_supported_colorformats (self->dec_out_port,
       self->input_state);
 
-  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map);
+  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map, TRUE);
   GST_DEBUG_OBJECT (self, "comp supported caps: %" GST_PTR_FORMAT,
       comp_supported_caps);
   if (!gst_caps_is_empty (comp_supported_caps)) {
@@ -2844,6 +2851,8 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
     return FALSE;
   }
 
+  self->isubwc = isubwc = gst_omx_caps_has_compression (intersection, "ubwc");
+
   GST_OMX_INIT_STRUCT (&param);
   param.nPortIndex = self->dec_out_port->index;
 
@@ -2857,6 +2866,19 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
 
   for (l = negotiation_map; l; l = l->next) {
     GstOMXVideoNegotiationMap *m = l->data;
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wenum-compare"
+    if (isubwc &&
+        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed)) {
+      // Not a supported video h/w flavoured UBWC format, skip.
+      continue;
+    } else if (!isubwc &&
+        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m)) {
+      // Not a supported video h/w flavoured format, skip.
+      continue;
+    }
+#pragma GCC diagnostic pop
 
     if (m->format == format) {
       param.eColorFormat = m->type;
@@ -4151,14 +4173,16 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     gst_omx_video_get_format_from_omx (out_port_def.format.video.eColorFormat);
   /* to ensure NV12 map correctly in case per the stride is specicial */
   if (format == GST_VIDEO_FORMAT_NV12) {
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
-    offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
-  }else if (format == GST_VIDEO_FORMAT_NV12_UBWC){
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
-    offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
-  }else if (format == GST_VIDEO_FORMAT_NV12_10LE32_UBWC) {
+    if (self->isubwc) {
+      strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+      offsets[0] = 0;
+      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+    } else {
+      strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
+      offsets[0] = 0;
+      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
+    }
+  } else if (format == GST_VIDEO_FORMAT_NV12_10LE32 && self->isubwc) {
     strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, width);
     offsets[0] = 0;
     offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.

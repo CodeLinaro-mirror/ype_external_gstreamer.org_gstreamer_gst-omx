@@ -25,6 +25,7 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
+#include <gst/allocators/gstdmabuf.h>
 #include "OMX_QCOMExtns.h"
 #include "gstomxvideo.h"
 
@@ -98,10 +99,10 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
 #pragma GCC diagnostic pop
 #endif
     case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
-      format = GST_VIDEO_FORMAT_NV12_UBWC;
+      format = GST_VIDEO_FORMAT_NV12;
       break;
     case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed:
-      format = GST_VIDEO_FORMAT_NV12_10LE32_UBWC;
+      format = GST_VIDEO_FORMAT_NV12_10LE32;
       break;
     default:
       format = GST_VIDEO_FORMAT_UNKNOWN;
@@ -167,18 +168,31 @@ gst_omx_video_get_supported_colorformats (GstOMXPort * port,
 }
 
 GstCaps *
-gst_omx_video_get_caps_for_map (GList * map)
+gst_omx_video_get_caps_for_map (GList * map, gboolean isdec)
 {
   GstCaps *caps = gst_caps_new_empty ();
   GList *l;
-
+  guint size;
   for (l = map; l; l = l->next) {
     GstOMXVideoNegotiationMap *entry = l->data;
-
-    gst_caps_append_structure (caps,
+    if ((entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed || entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed ) && isdec) {
+      gst_caps_append_structure (caps,
+        gst_structure_new ("video/x-raw",
+            "format", G_TYPE_STRING,
+            gst_video_format_to_string (entry->format),
+            "compression", G_TYPE_STRING,"ubwc", NULL));
+      size = gst_caps_get_size (caps);
+      gst_caps_set_features (caps, size - 1,
+      gst_caps_features_from_string (GST_CAPS_FEATURE_MEMORY_DMABUF));
+    } else {
+      gst_caps_append_structure (caps,
         gst_structure_new ("video/x-raw",
             "format", G_TYPE_STRING,
             gst_video_format_to_string (entry->format), NULL));
+      size = gst_caps_get_size (caps);
+      gst_caps_set_features (caps, size - 1,
+       gst_caps_features_from_string (GST_CAPS_FEATURE_MEMORY_DMABUF));
+    }
   }
   return caps;
 }

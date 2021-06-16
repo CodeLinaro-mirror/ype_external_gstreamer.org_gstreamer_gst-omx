@@ -73,6 +73,20 @@ static GHashTable *buffer_flags_str;
 
 static GQuark gst_omx_buffer_data_quark = 0;
 
+gboolean
+gst_omx_caps_has_compression (const GstCaps * caps, const gchar * compression)
+{
+  GstStructure *structure = NULL;
+  const gchar *string = NULL;
+
+  structure = gst_caps_get_structure (caps, 0);
+  string = gst_structure_has_field (structure, "compression") ?
+      gst_structure_get_string (structure, "compression") : NULL;
+
+  return (g_strcmp0 (string, compression) == 0) ? TRUE : FALSE;
+}
+
+
 GstOMXCore *
 gst_omx_core_acquire (const gchar * filename)
 {

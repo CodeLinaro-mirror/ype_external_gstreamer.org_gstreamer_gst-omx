@@ -36,7 +36,7 @@ G_BEGIN_DECLS
 
 /* Keep synced with gst_omx_video_get_format_from_omx(). Sort by decreasing quality */
 #define GST_OMX_VIDEO_SUPPORTED_FORMATS "{ " \
-  "NV12_UBWC, NV12, NV12_10LE32_UBWC, P010_10LE }"
+  "NV12, NV12_10LE32, P010_10LE }"
 
 typedef struct
 {
@@ -51,7 +51,7 @@ GList *
 gst_omx_video_get_supported_colorformats (GstOMXPort * port,
     GstVideoCodecState * state);
 
-GstCaps * gst_omx_video_get_caps_for_map(GList * map);
+GstCaps * gst_omx_video_get_caps_for_map(GList * map, gboolean isdec );
 
 void
 gst_omx_video_negotiation_map_free (GstOMXVideoNegotiationMap * m);
