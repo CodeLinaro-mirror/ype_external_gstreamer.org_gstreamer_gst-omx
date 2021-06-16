@@ -4109,7 +4109,7 @@ gst_omx_video_enc_getcaps (GstVideoEncoder * encoder, GstCaps * filter)
       self->input_state);
   negotiation_map = filter_supported_formats (negotiation_map);
 
-  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map);
+  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map, FALSE);//for memory:DMABuf, by default no ubwc format
   g_list_free_full (negotiation_map,
       (GDestroyNotify) gst_omx_video_negotiation_map_free);
 

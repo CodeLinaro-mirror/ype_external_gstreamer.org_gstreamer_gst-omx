@@ -127,6 +127,7 @@ struct _GstOMXVideoDec
   int gbm_dev_fd;
   struct gbm_device* gbm_dev;
 #endif
+  gboolean isubwc;
 };
 
 struct _GstOMXVideoDecClass
