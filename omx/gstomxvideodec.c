@@ -2524,6 +2524,7 @@ const char *decode_color(OMX_COLOR_FORMATTYPE colorcode) {
   /* MSM8996: Added to support MSM OMX color format */
   case OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m: return "OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m";
   case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed: return "QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed";
+  case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed: return "QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed";
   default: return "Unknown color";
   }
 }
@@ -3973,10 +3974,14 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
     strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
     offsets[0] = 0;
     offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
-  }else{
+  }else if (format == GST_VIDEO_FORMAT_NV12_UBWC){
     strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
     offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
+  }else if (format == GST_VIDEO_FORMAT_NV12_10LE32_UBWC) {
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, width);
+    offsets[0] = 0;
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
   }
 
   gstVMeta = gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
