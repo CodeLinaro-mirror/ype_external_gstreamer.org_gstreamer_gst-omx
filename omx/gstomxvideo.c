@@ -100,9 +100,6 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
     case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed:
       format = GST_VIDEO_FORMAT_NV12_UBWC;
       break;
-    case QOMX_COLOR_Format32bitRGBA8888Compressed:
-      format = GST_VIDEO_FORMAT_RGBA_UBWC;
-      break;
     case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed:
       format = GST_VIDEO_FORMAT_NV12_10LE32_UBWC;
       break;
