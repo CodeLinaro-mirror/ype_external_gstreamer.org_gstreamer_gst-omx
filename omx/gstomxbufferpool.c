@@ -512,6 +512,14 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
         offset[2] = offset[1] + (stride[1] * nslice / 2);
         break;
       case GST_VIDEO_FORMAT_NV12_10LE32:
+        //it's trick
+        stride[0] = stride[1] =
+           VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
+        offset[0] = 0;
+        offset[1] = stride[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC,
+           GST_VIDEO_INFO_HEIGHT (vinfo));
+         break;
+      case GST_VIDEO_FORMAT_P010_10LE:
       case GST_VIDEO_FORMAT_NV16:
       case GST_VIDEO_FORMAT_NV16_10LE32:
         stride[1] = nstride;
@@ -542,22 +550,25 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
           GST_VIDEO_INFO_WIDTH (&pool->video_info),
           GST_VIDEO_INFO_HEIGHT (&pool->video_info));
 
-      if (GST_VIDEO_INFO_SIZE (&pool->video_info)) {//2021.5, this judge is workaround for NV12_UBWC
-        for (i = 0; i < GST_VIDEO_INFO_N_PLANES (&pool->video_info); i++) {
-          if (info.stride[i] != stride[i] || info.offset[i] != offset[i]) {
-            GST_DEBUG_OBJECT (pool,
-                "Need to copy output frames because of stride/offset mismatch: plane %d stride %d (expected: %d) offset %"
-                G_GSIZE_FORMAT " (expected: %" G_GSIZE_FORMAT
-                ") nStride: %d nSliceHeight: %d ", i, stride[i], info.stride[i],
-                offset[i], info.offset[i], nstride, nslice);
+      for (i = 0; i < GST_VIDEO_INFO_N_PLANES (&pool->video_info); i++) {
+        if (info.stride[i] != stride[i] || info.offset[i] != offset[i]) {
+          GST_DEBUG_OBJECT (pool,
+              "Need to copy output frames because of stride/offset mismatch: plane %d stride %d (expected: %d) offset %"
+              G_GSIZE_FORMAT " (expected: %" G_GSIZE_FORMAT
+              ") nStride: %d nSliceHeight: %d ", i, stride[i], info.stride[i],
+              offset[i], info.offset[i], nstride, nslice);
 
-            need_copy = TRUE;
-            break;
+          need_copy = TRUE;
+          break;
           }
         }
-      }
       pool->need_copy = need_copy;
     }
+#ifdef _QTI_DMABUFFER_MODE_
+    /* no need_copy for qti buffer share mode */
+    GST_INFO_OBJECT(pool, "For dec dmabuf mode, pool->need_copy will be false!");
+    pool->need_copy = FALSE;
+#endif
 
     if (pool->need_copy || pool->add_videometa) {
       /* We always add the videometa. It's the job of the user

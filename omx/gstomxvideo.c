@@ -104,6 +104,9 @@ gst_omx_video_get_format_from_omx (OMX_COLOR_FORMATTYPE omx_colorformat)
     case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed:
       format = GST_VIDEO_FORMAT_NV12_10LE32;
       break;
+    case QOMX_COLOR_FORMATYUV420SemiPlanarP010Venus:
+      format = GST_VIDEO_FORMAT_P010_10LE;
+      break;
     default:
       format = GST_VIDEO_FORMAT_UNKNOWN;
       break;
