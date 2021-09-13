@@ -3191,9 +3191,6 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
       case GST_VIDEO_FORMAT_NV12_UBWC:
         port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
         break;
-      case GST_VIDEO_FORMAT_RGBA_UBWC:
-        port_def.format.video.eColorFormat = QOMX_COLOR_Format32bitRGBA8888Compressed;
-        break;
       case GST_VIDEO_FORMAT_NV16:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV422SemiPlanar;
         break;
@@ -3749,7 +3746,6 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       ret = TRUE;
       break;
     }
-    case GST_VIDEO_FORMAT_RGBA_UBWC:
     case GST_VIDEO_FORMAT_NV12_UBWC:
     {
       outbuf->omx_buf->nFilledLen = gst_buffer_get_size (inbuf);
@@ -4403,7 +4399,6 @@ filter_supported_formats (GList * negotiation_map)
       case GST_VIDEO_FORMAT_NV16_10LE32:
       case GST_VIDEO_FORMAT_GRAY8:
       case GST_VIDEO_FORMAT_NV12_UBWC:
-      case GST_VIDEO_FORMAT_RGBA_UBWC:
         cur = g_list_next (cur);
         continue;
       default:

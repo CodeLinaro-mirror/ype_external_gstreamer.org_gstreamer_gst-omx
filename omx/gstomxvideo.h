@@ -36,10 +36,10 @@ G_BEGIN_DECLS
 
 /* Keep synced with gst_omx_video_get_format_from_omx(). Sort by decreasing quality */
 #define GST_OMX_VIDEO_DEC_SUPPORTED_FORMATS "{ " \
-  "NV12_UBWC, NV12, NV12_10LE32, P010_10LE }"
+  "NV12_UBWC, NV12, NV12_10LE32_UBWC, P010_10LE }"
 
 #define GST_OMX_VIDEO_ENC_SUPPORTED_FORMATS "{ " \
-  "NV12_UBWC, NV12, NV12_10LE32, P010_10LE }"
+  "NV12_UBWC, NV12, NV12_10LE32_UBWC, P010_10LE }"
 
 typedef struct
 {
