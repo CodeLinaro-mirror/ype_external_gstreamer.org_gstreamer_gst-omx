@@ -35,8 +35,8 @@
 G_BEGIN_DECLS
 
 /* Keep synced with gst_omx_video_get_format_from_omx(). Sort by decreasing quality */
-#define GST_OMX_VIDEO_SUPPORTED_FORMATS "{ NV16_10LE32, NV12_10LE32, " \
-  "NV16, YUY2, YVYU, UYVY, NV12, I420, RGB16, BGR16, ABGR, ARGB, BGR, GRAY8, NV12_UBWC, RGBA_UBWC }"
+#define GST_OMX_VIDEO_SUPPORTED_FORMATS "{ " \
+  "NV12_UBWC, NV12, NV12_10LE32_UBWC, P010_10LE }"
 
 typedef struct
 {

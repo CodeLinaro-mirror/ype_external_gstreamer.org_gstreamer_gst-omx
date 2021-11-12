@@ -82,7 +82,8 @@ gst_omx_h265_enc_slice_mode_get_type(void)
 {
   static const GEnumValue multislice_mode_types[] = {
     {GST_OMX_H265_ENC_SLICE_MODE_DISABLE, "disable multi-slice", "disable"},
-    {GST_OMX_H265_ENC_SLICE_MODE_BITS, "multi-slice based on slice size in bits", "bits"},
+    {GST_OMX_H265_ENC_SLICE_MODE_MB, "multi-slice based on macro blocks", "mb"},
+    {GST_OMX_H265_ENC_SLICE_MODE_BITS, "multi-slice based on slice size in byte", "bits"},
     {0, NULL, NULL},
   };
 
@@ -664,29 +665,46 @@ GST_OMX_INIT_STRUCT (&config_inline_header);
     return TRUE;
   } else {
     // enable multi-slice
-    switch (self->multislice_mode)
-    {
-      case GST_OMX_H265_ENC_SLICE_MODE_BITS:
-        error_corr.bEnableResync = (self->multislice_value > 0) ? OMX_TRUE : OMX_FALSE;
-        error_corr.nResynchMarkerSpacing = self->multislice_value;
-        break;
-      case GST_OMX_H265_ENC_SLICE_MODE_DISABLE:
-      default:
-        error_corr.bEnableResync = OMX_FALSE;
-        error_corr.nResynchMarkerSpacing = 0;
-        break;
-    }
-    err =
-        gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
-          OMX_IndexParamVideoErrorCorrection, &error_corr);
+    if (GST_OMX_H265_ENC_SLICE_MODE_MB == self->multislice_mode) {
+      QOMX_VIDEO_PARAM_SLICE_SPACING_TYPE sliceSpacing;
+      GST_OMX_INIT_STRUCT(&sliceSpacing);
+      sliceSpacing.nPortIndex = GST_OMX_VIDEO_ENC (self)->enc_out_port->index;
+      sliceSpacing.eSliceMode = (QOMX_VIDEO_SLICEMODETYPE)self->multislice_mode;
+      sliceSpacing.nSliceSize = self->multislice_value;
+      err = gst_omx_component_set_parameter(GST_OMX_VIDEO_ENC (self)->enc,
+                       OMX_QcomIndexParamVideoSliceSpacing,
+                       &sliceSpacing);
+      if (err != OMX_ErrorNone)
+      {
+        GST_ERROR_OBJECT (self,
+            "Failed to set QOMX_VIDEO_PARAM_SLICE_SPACING_TYPE param setting, %s (0x%08x)",
+            gst_omx_error_to_string (err), err);
+      }
+    } else {
+      switch (self->multislice_mode)
+      {
+        case GST_OMX_H265_ENC_SLICE_MODE_BITS:
+          error_corr.bEnableResync = (self->multislice_value > 0) ? OMX_TRUE : OMX_FALSE;
+          error_corr.nResynchMarkerSpacing = self->multislice_value << 3;
+          break;
+        case GST_OMX_H265_ENC_SLICE_MODE_DISABLE:
+        default:
+          error_corr.bEnableResync = OMX_FALSE;
+          error_corr.nResynchMarkerSpacing = 0;
+          break;
+      }
+      err =
+          gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
+            OMX_IndexParamVideoErrorCorrection, &error_corr);
 
-    if (err != OMX_ErrorNone) {
-      GST_ERROR_OBJECT (self,
-            "Failed to set VideoErrorCorrection param setting, %s (0x%08x)",
-             gst_omx_error_to_string (err), err);
-      return TRUE;
+      if (err != OMX_ErrorNone) {
+        GST_ERROR_OBJECT (self,
+              "Failed to set VideoErrorCorrection param setting, %s (0x%08x)",
+               gst_omx_error_to_string (err), err);
+        return TRUE;
+      }
     }
-    if (GST_OMX_H265_ENC_SLICE_MODE_DISABLE != self->multislice_mode)
+    if (GST_OMX_H265_ENC_SLICE_MODE_DISABLE != self->multislice_mode && self->multisliceinfo_extradata_enable)
     {
        QOMX_INDEXEXTRADATATYPE extra_data;
        GST_OMX_INIT_STRUCT(&extra_data);
@@ -802,6 +820,26 @@ gst_omx_h265_enc_get_caps (GstOMXVideoEnc * enc, GstOMXPort * port,
       case OMX_VIDEO_HEVCMainTierLevel62:
         tier = "main";
         level = "6.2";
+        break;
+      case OMX_VIDEO_HEVCHighTierLevel1:
+        tier = "high";
+        level = "1";
+        break;
+      case OMX_VIDEO_HEVCHighTierLevel2:
+        tier = "high";
+        level = "2";
+        break;
+      case OMX_VIDEO_HEVCHighTierLevel21:
+        tier = "high";
+        level = "2.1";
+        break;
+      case OMX_VIDEO_HEVCHighTierLevel3:
+        tier = "high";
+        level = "3";
+        break;
+      case OMX_VIDEO_HEVCHighTierLevel31:
+        tier = "high";
+        level = "3.1";
         break;
       case OMX_VIDEO_HEVCHighTierLevel4:
         tier = "high";

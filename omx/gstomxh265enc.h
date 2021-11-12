@@ -46,6 +46,7 @@ typedef struct _GstOMXH265EncClass GstOMXH265EncClass;
 typedef enum _GstOMXH265EncSliceMode
 {
   GST_OMX_H265_ENC_SLICE_MODE_DISABLE = 0,
+  GST_OMX_H265_ENC_SLICE_MODE_MB = 1,
   GST_OMX_H265_ENC_SLICE_MODE_BITS = 3
 }GstOMXH265EncSliceMode;
 
