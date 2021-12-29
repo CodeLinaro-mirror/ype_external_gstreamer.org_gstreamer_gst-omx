@@ -66,6 +66,9 @@ GST_DEBUG_CATEGORY_STATIC (gst_omx_video_dec_debug_category);
 
 #include <unistd.h>
 #include <sys/mman.h>
+#ifdef USE_GBM
+static G_DEFINE_QUARK (FBufModifierQuark, gst_fbuf_modifier_qdata);
+#endif
 typedef struct _GstVaInfo {
   gpointer data;
   gsize size;
@@ -185,6 +188,55 @@ _omx_out_buffer_destroy (OMX_DECODER_OUT_BUFFER * pOutBuf)
   g_slice_free (OMX_DECODER_OUT_BUFFER, pOutBuf);
 }
 
+#ifdef USE_GBM
+static void modifier_free(gpointer p_modifier)
+{
+  GST_DEBUG("modifier_free(%p) val 0x%llx called", p_modifier, p_modifier ? *(guint64*)p_modifier : DRM_FORMAT_MOD_INVALID);
+  if (p_modifier) {
+    g_slice_free(guint64, p_modifier);
+  }
+  return;
+}
+
+static guint64* attach_new_modifier(GstOMXVideoDec* dec, GstBuffer* gstbuf, GstVideoInfo* vinfo, OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo)
+{
+  if (dec->gbm_api_bo_import && dec->gbm_api_bo_get_modifier && dec->gbm_api_bo_destroy) {
+    struct gbm_buf_info gbmbuf_info;
+    struct gbm_bo * gbmbo;
+    guint64* p_modifier = g_slice_new (guint64);
+    if (!p_modifier) {
+      GST_ERROR_OBJECT(dec, "g_slice_new for gbm modifier failed!");
+      return NULL;
+    }
+    *p_modifier = DRM_FORMAT_MOD_INVALID;
+    gbmbuf_info.fd = pPMEMInfo->pmem_fd;
+    gbmbuf_info.metadata_fd = pPMEMInfo->pmeta_fd;
+    gbmbuf_info.height = GST_VIDEO_INFO_HEIGHT (vinfo);
+    gbmbuf_info.width = GST_VIDEO_INFO_WIDTH (vinfo);
+    switch (GST_VIDEO_INFO_FORMAT (vinfo)) {
+      case GST_VIDEO_FORMAT_NV12:
+      case GST_VIDEO_FORMAT_NV12_UBWC:
+        gbmbuf_info.format = GBM_FORMAT_NV12;
+        break;
+      case GST_VIDEO_FORMAT_NV12_10LE32_UBWC:
+        gbmbuf_info.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;
+        break;
+      default:
+        gbmbuf_info.format = GBM_FORMAT_NV12;
+    }
+    gbmbo = dec->gbm_api_bo_import(dec->gbm_dev, GBM_BO_IMPORT_GBM_BUF_TYPE, &gbmbuf_info, 0);
+    if (gbmbo) {
+      *p_modifier = dec->gbm_api_bo_get_modifier(gbmbo);
+      dec->gbm_api_bo_destroy(gbmbo);
+    }
+    GST_DEBUG_OBJECT (dec, "Attach modifier quark %p, value:0x%llx on gstbuf %p", p_modifier, *p_modifier, gstbuf);
+    gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (gstbuf), gst_fbuf_modifier_qdata_quark(), p_modifier, modifier_free);
+    return p_modifier;
+  }
+  return NULL;
+}
+#endif
+
 static GstBuffer *
 _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 {
@@ -238,6 +290,7 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
     gst_mini_object_set_qdata (GST_MINI_OBJECT_CAST (out_buf),
       dec->omx_outbuf_quark, pOutBuf, _omx_out_buffer_destroy);
 
+
     if ((dec->width != vinfo->width) || (dec->height != vinfo->height)) {
 
       GST_DEBUG_OBJECT (dec, "resolution changed width:%d->%d height:%d->%d", dec->width, vinfo->width, dec->height, vinfo->height);
@@ -266,6 +319,10 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
     GST_DEBUG_OBJECT (dec,
       "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
       GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
+
+#ifdef USE_GBM
+    attach_new_modifier(dec, out_buf, vinfo, pPMEMInfo);//out_buf is always new, then, always need to attach modifier
+#endif
 
     /* only add videometa on the buffer for NV12 for later map */
     if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
@@ -380,8 +437,17 @@ static gboolean update_output_buffer (GstOMXVideoDec * dec, GstOMXBuffer * pBuff
         OMX_TICKS_PER_SECOND);
 
   GST_DEBUG_OBJECT (dec,
-    "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
+    "gst out time in update_output_buffer() %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
     GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
+
+#ifdef USE_GBM
+  //That gstreamer buf is probably already attached modifier, check it at first.
+  //As modifier only store some usage info. like ubwc and security, common event like resolution change won't change modifier.
+  //Therefore, if already attached modifier, needn't update or re-attach it.
+  if (!gst_mini_object_get_qdata (GST_MINI_OBJECT_CAST (out_buf), gst_fbuf_modifier_qdata_quark())) {
+    attach_new_modifier(dec, out_buf, vinfo, pPMEMInfo);
+  }
+#endif
 
 done:
   gst_video_codec_state_unref (state);
@@ -530,6 +596,57 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   self->video_info_changed = FALSE;
   self->output_picture_order_mode = GST_OMX_VIDEO_DEC_OUTPUT_PICTURE_ORDER_MODE_DEFAULT;
   self->low_latency_mode = GST_OMX_VIDEO_DEC_LOW_LATENCY_MODE_DEFAULT;
+
+#ifdef USE_GBM
+  self->gbm_dev_fd = -1;
+  self->gbm_lib = dlopen("libgbm.so",  RTLD_NOW);
+  GST_INFO("dlopen get gbm lib %p", self->gbm_lib);
+  if (self->gbm_lib == NULL) {
+    GST_ERROR("dlopen libgbm.so failed");
+    return;
+  }
+  self->gbm_api_create_device = dlsym(self->gbm_lib, "gbm_create_device");
+  self->gbm_api_device_destroy = dlsym(self->gbm_lib, "gbm_device_destroy");
+  self->gbm_api_bo_import = dlsym(self->gbm_lib, "gbm_bo_import");
+  self->gbm_api_bo_destroy = dlsym(self->gbm_lib, "gbm_bo_destroy");
+  self->gbm_api_bo_get_modifier = dlsym(self->gbm_lib, "gbm_bo_get_modifier");
+  GST_INFO("gbm APIs are create_dev:%p dev_destroy:%p bo_import:%p bo_destroy:%p bo_get_modifier:%p", self->gbm_api_create_device, self->gbm_api_device_destroy, self->gbm_api_bo_import, self->gbm_api_bo_destroy, self->gbm_api_bo_get_modifier);
+  if (!self->gbm_api_create_device || !self->gbm_api_device_destroy || !self->gbm_api_bo_import || !self->gbm_api_bo_destroy || !self->gbm_api_bo_get_modifier) {
+    GST_ERROR("failed as some gbm APIs are null");
+    dlclose(self->gbm_lib);
+    self->gbm_lib = NULL;
+    return;
+  }
+#define GBMDEV_DEVICE_NODE "/dev/dri/renderD128"
+  self->gbm_dev_fd = open(GBMDEV_DEVICE_NODE, O_RDWR | O_CLOEXEC);
+  GST_INFO("open gbm device fd, ret fd %d", self->gbm_dev_fd);
+  if (self->gbm_dev_fd < 0) {
+    GST_ERROR("open gbm device fd %s failed, ret fd %d", GBMDEV_DEVICE_NODE, self->gbm_dev_fd);
+    self->gbm_api_create_device = NULL;
+    self->gbm_api_device_destroy = NULL;
+    self->gbm_api_bo_import = NULL;
+    self->gbm_api_bo_destroy = NULL;
+    self->gbm_api_bo_get_modifier = NULL;
+    dlclose(self->gbm_lib);
+    self->gbm_lib = NULL;
+    return;
+  }
+  self->gbm_dev = self->gbm_api_create_device(self->gbm_dev_fd);
+  GST_INFO("gbm create device from fd %d, return device %p", self->gbm_dev_fd, self->gbm_dev);
+  if (self->gbm_dev == NULL) {
+    GST_ERROR("gbm create device failed, fd %d, ret NULL", self->gbm_dev_fd);
+    close(self->gbm_dev_fd);
+    self->gbm_dev_fd = -1;
+    self->gbm_api_create_device = NULL;
+    self->gbm_api_device_destroy = NULL;
+    self->gbm_api_bo_import = NULL;
+    self->gbm_api_bo_destroy = NULL;
+    self->gbm_api_bo_get_modifier = NULL;
+    dlclose(self->gbm_lib);
+    self->gbm_lib = NULL;
+    return;
+  }
+#endif
 }
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -816,6 +933,21 @@ gst_omx_video_dec_finalize (GObject * object)
 
   g_mutex_clear (&self->drain_lock);
   g_cond_clear (&self->drain_cond);
+
+#ifdef USE_GBM
+  if (self->gbm_dev && self->gbm_api_device_destroy) {
+    GST_INFO("gbm destroy device %p", self->gbm_dev);
+    self->gbm_api_device_destroy(self->gbm_dev);
+  }
+  if (self->gbm_dev_fd >= 0) {
+    GST_INFO("gbm close device fd %d", self->gbm_dev_fd);
+    close(self->gbm_dev_fd);
+  }
+  if (self->gbm_lib) {
+    GST_INFO("dlclose gbm lib %p", self->gbm_lib);
+    dlclose(self->gbm_lib);
+  }
+#endif
 
   G_OBJECT_CLASS (gst_omx_video_dec_parent_class)->finalize (object);
 }
