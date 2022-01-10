@@ -192,9 +192,11 @@ gst_omx_video_get_caps_for_map (GList * map, gboolean isdec)
         gst_structure_new ("video/x-raw",
             "format", G_TYPE_STRING,
             gst_video_format_to_string (entry->format), NULL));
-      size = gst_caps_get_size (caps);
-      gst_caps_set_features (caps, size - 1,
-       gst_caps_features_from_string (GST_CAPS_FEATURE_MEMORY_DMABUF));
+      if (isdec) {
+        size = gst_caps_get_size (caps);
+        gst_caps_set_features (caps, size - 1,
+        gst_caps_features_from_string (GST_CAPS_FEATURE_MEMORY_DMABUF));
+      }
     }
   }
   return caps;
