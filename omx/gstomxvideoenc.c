@@ -732,6 +732,8 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
 
   klass->cdata.type = GST_OMX_COMPONENT_TYPE_FILTER;
   klass->cdata.default_sink_template_caps =
+     GST_VIDEO_CAPS_MAKE_WITH_FEATURES (GST_CAPS_FEATURE_MEMORY_DMABUF,
+            "{ NV12 }") ";"
       GST_VIDEO_CAPS_MAKE (GST_OMX_VIDEO_SUPPORTED_FORMATS);
 
   klass->handle_output_frame =
@@ -2823,7 +2825,7 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
   OMX_PARAM_PORTDEFINITIONTYPE port_def;
   GstVideoInfo *info = &state->info;
   GList *negotiation_map = NULL, *l;
-
+  gboolean isubwc = FALSE ;
   self = GST_OMX_VIDEO_ENC (encoder);
   klass = GST_OMX_VIDEO_ENC_GET_CLASS (encoder);
 
@@ -2906,6 +2908,7 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
     }
     GST_DEBUG_OBJECT (self, "set meta mode succ");
   }
+  self->isubwc = isubwc = gst_omx_caps_has_compression (state->caps, "ubwc");
 
   negotiation_map =
       gst_omx_video_get_supported_colorformats (self->enc_in_port,
@@ -2917,10 +2920,9 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420Planar;
         break;
       case GST_VIDEO_FORMAT_NV12:
-        port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
-        break;
-      case GST_VIDEO_FORMAT_NV12_UBWC:
-        port_def.format.video.eColorFormat = QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed;
+        port_def.format.video.eColorFormat = (isubwc) ?
+            QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed :
+            OMX_COLOR_FormatYUV420SemiPlanar;
         break;
       case GST_VIDEO_FORMAT_NV16:
         port_def.format.video.eColorFormat = OMX_COLOR_FormatYUV422SemiPlanar;
@@ -2940,6 +2942,19 @@ gst_omx_video_enc_set_format (GstVideoEncoder * encoder,
   } else {
     for (l = negotiation_map; l; l = l->next) {
       GstOMXVideoNegotiationMap *m = l->data;
+      /* Formats defined in extensions have their own enum so disable to -Wenum-compare warning */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wenum-compare"
+       if (isubwc && (m->type != QOMX_COLOR_Format32bitRGBA8888Compressed ) &&
+          (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed )) {
+        // Not a supported video h/w flavoured UBWC format, skip.
+        continue;
+      } else if (!isubwc && (m->type != OMX_COLOR_Format32bitARGB8888 ) &&
+          (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m )) {
+        // Not a supported video h/w flavoured format, skip.
+        continue;
+      }
+#pragma GCC diagnostic pop
 
       if (m->format == info->finfo->format) {
         port_def.format.video.eColorFormat = m->type;
@@ -3409,13 +3424,13 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       ret = TRUE;
       break;
     }
-    case GST_VIDEO_FORMAT_NV12:{
+    case GST_VIDEO_FORMAT_NV12:
+     if (!self->isubwc) {
       gint i, height, width;
       guint8 *src, *dest;
       gint src_stride;
       gint lstride,lscanl, cstride;
       outbuf->omx_buf->nFilledLen = 0;
-
       if (!gst_video_frame_map (&frame, info, inbuf, GST_MAP_READ)) {
         GST_ERROR_OBJECT (self, "Invalid input buffer size");
         ret = FALSE;
@@ -3454,9 +3469,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       gst_video_frame_unmap (&frame);
       ret = TRUE;
       break;
-    }
-    case GST_VIDEO_FORMAT_NV12_UBWC:
-    {
+    } else {
       outbuf->omx_buf->nFilledLen = gst_buffer_get_size (inbuf);
 
       gst_buffer_extract (inbuf, 0,
@@ -4065,7 +4078,6 @@ filter_supported_formats (GList * negotiation_map)
       case GST_VIDEO_FORMAT_NV12_10LE32:
       case GST_VIDEO_FORMAT_NV16:
       case GST_VIDEO_FORMAT_NV16_10LE32:
-      case GST_VIDEO_FORMAT_NV12_UBWC:
         //case GST_VIDEO_FORMAT_ABGR:
         //case GST_VIDEO_FORMAT_ARGB:
         cur = g_list_next (cur);
@@ -4097,7 +4109,7 @@ gst_omx_video_enc_getcaps (GstVideoEncoder * encoder, GstCaps * filter)
       self->input_state);
   negotiation_map = filter_supported_formats (negotiation_map);
 
-  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map, FALSE);//for memory:DMABuf, by default no ubwc format
+  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map);
   g_list_free_full (negotiation_map,
       (GDestroyNotify) gst_omx_video_negotiation_map_free);
 

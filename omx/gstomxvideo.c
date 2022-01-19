@@ -171,14 +171,14 @@ gst_omx_video_get_supported_colorformats (GstOMXPort * port,
 }
 
 GstCaps *
-gst_omx_video_get_caps_for_map (GList * map, gboolean isdec)
+gst_omx_video_get_caps_for_map (GList * map)
 {
   GstCaps *caps = gst_caps_new_empty ();
   GList *l;
   guint size;
   for (l = map; l; l = l->next) {
     GstOMXVideoNegotiationMap *entry = l->data;
-    if ((entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed || entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed ) && isdec) {
+    if ((entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed || entry->type == QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed )) {
       gst_caps_append_structure (caps,
         gst_structure_new ("video/x-raw",
             "format", G_TYPE_STRING,
@@ -192,11 +192,6 @@ gst_omx_video_get_caps_for_map (GList * map, gboolean isdec)
         gst_structure_new ("video/x-raw",
             "format", G_TYPE_STRING,
             gst_video_format_to_string (entry->format), NULL));
-      if (isdec) {
-        size = gst_caps_get_size (caps);
-        gst_caps_set_features (caps, size - 1,
-        gst_caps_features_from_string (GST_CAPS_FEATURE_MEMORY_DMABUF));
-      }
     }
   }
   return caps;

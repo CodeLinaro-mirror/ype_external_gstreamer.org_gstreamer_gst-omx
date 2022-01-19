@@ -221,7 +221,7 @@ static guint64* attach_new_modifier(GstOMXVideoDec* dec, GstBuffer* gstbuf, GstV
         gbmbuf_info.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;//decoder TP10 always should have ubwc
         break;
       case GST_VIDEO_FORMAT_P010_10LE:
-        gbmbuf_info.format = GBM_FORMAT_YCbCr_420_P010_VENUS;
+        gbmbuf_info.format = GBM_FORMAT_P010;
         break;
       default:
         gbmbuf_info.format = GBM_FORMAT_NV12;
@@ -573,7 +573,7 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
   klass->cdata.type = GST_OMX_COMPONENT_TYPE_FILTER;
   klass->cdata.default_src_template_caps =
      GST_VIDEO_CAPS_MAKE_WITH_FEATURES (GST_CAPS_FEATURE_MEMORY_DMABUF,
-            "{ NV12 }") ";"
+            "{ NV12, P010_10LE, NV12_10LE32 }") ";"
 #if defined (HAVE_GST_GL)
       GST_VIDEO_CAPS_MAKE_WITH_FEATURES (GST_CAPS_FEATURE_MEMORY_GL_MEMORY,
       "RGBA") "; "
@@ -2831,7 +2831,7 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
       gst_omx_video_get_supported_colorformats (self->dec_out_port,
       self->input_state);
 
-  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map, TRUE);
+  comp_supported_caps = gst_omx_video_get_caps_for_map (negotiation_map);
   GST_DEBUG_OBJECT (self, "comp supported caps: %" GST_PTR_FORMAT,
       comp_supported_caps);
   if (!gst_caps_is_empty (comp_supported_caps)) {
