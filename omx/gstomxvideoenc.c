@@ -3287,7 +3287,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       pMetaHandle->data[3] |= GBM_BO_USAGE_UBWC_ALIGNED_QTI;
     }
     pMetaBuffer->buffer_type = CameraSource;
-    GST_DEBUG_OBJECT (self, "fill meta buffer, buffer data size %d, max size %d, data[2] %d\n", size, maxsize, pMetaHandle->data[2]);
+    GST_DEBUG_OBJECT (self, "fill meta buffer, buffer data fd %d, size %d, max size %d, data[2] %d\n", (int)(pMetaHandle->data[0]), size, maxsize, pMetaHandle->data[2]);
     ret = TRUE;
     goto done;
   }
