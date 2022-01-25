@@ -220,6 +220,9 @@ static guint64* attach_new_modifier(GstOMXVideoDec* dec, GstBuffer* gstbuf, GstV
       case GST_VIDEO_FORMAT_NV12_10LE32:
         gbmbuf_info.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;//decoder TP10 always should have ubwc
         break;
+      case GST_VIDEO_FORMAT_P010_10LE:
+        gbmbuf_info.format = GBM_FORMAT_YCbCr_420_P010_VENUS;
+        break;
       default:
         gbmbuf_info.format = GBM_FORMAT_NV12;
     }
@@ -324,7 +327,13 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
 #endif
 
     /* only add videometa on the buffer for NV12 for later map */
-    if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
+    if (GST_VIDEO_INFO_FORMAT (vinfo) ==  GST_VIDEO_FORMAT_P010_10LE) {
+      strides[0] = strides[1] =
+          VENUS_Y_STRIDE(COLOR_FMT_P010, GST_VIDEO_INFO_WIDTH (vinfo));
+      offsets[0] = 0;
+      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_P010,
+          GST_VIDEO_INFO_HEIGHT (vinfo));
+    } else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
       if (!dec->isubwc) {
         strides[0] = strides[1] =
             VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
@@ -1124,6 +1133,13 @@ gst_omx_video_dec_fill_buffer (GstOMXVideoDec * self,
         src_stride[1] = nstride;
         src_size[1] = src_stride[1] * nslice;
         dst_height[1] = GST_VIDEO_INFO_HEIGHT (vinfo);
+        break;
+      case GST_VIDEO_FORMAT_P010_10LE:
+        dst_width[0] = GST_VIDEO_INFO_WIDTH (vinfo) * 2;//dst valid pixel occupied bytes
+        dst_width[1] = dst_width[0];
+        src_stride[1] = nstride;
+        src_size[1] = src_stride[1] * nslice / 2;
+        dst_height[1] = GST_VIDEO_INFO_HEIGHT (vinfo) / 2;
         break;
       default:
         g_assert_not_reached ();
@@ -2783,6 +2799,7 @@ const char *decode_color(OMX_COLOR_FORMATTYPE colorcode) {
   case OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m: return "OMX_QCOM_COLOR_FormatYUV420PackedSemiPlanar32m";
   case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed: return "QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed";
   case QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed: return "QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed";
+  case QOMX_COLOR_FORMATYUV420SemiPlanarP010Venus: return "QOMX_COLOR_FORMATYUV420SemiPlanarP010Venus";
   default: return "Unknown color";
   }
 }
@@ -2870,11 +2887,11 @@ gst_omx_video_dec_negotiate (GstOMXVideoDec * self)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wenum-compare"
     if (isubwc &&
-        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed)) {
+        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32mCompressed && m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m10bitCompressed)) {
       // Not a supported video h/w flavoured UBWC format, skip.
       continue;
     } else if (!isubwc &&
-        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m)) {
+        (m->type != QOMX_COLOR_FORMATYUV420PackedSemiPlanar32m && m->type != QOMX_COLOR_FORMATYUV420SemiPlanarP010Venus)) {
       // Not a supported video h/w flavoured format, skip.
       continue;
     }
@@ -4172,7 +4189,11 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   format =
     gst_omx_video_get_format_from_omx (out_port_def.format.video.eColorFormat);
   /* to ensure NV12 map correctly in case per the stride is specicial */
-  if (format == GST_VIDEO_FORMAT_NV12) {
+  if (format ==  GST_VIDEO_FORMAT_P010_10LE) {
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_P010, width);
+    offsets[0] = 0;
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_P010, height);
+  } else if (format == GST_VIDEO_FORMAT_NV12) {
     if (self->isubwc) {
       strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
       offsets[0] = 0;
