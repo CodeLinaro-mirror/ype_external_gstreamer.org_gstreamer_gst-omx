@@ -84,7 +84,7 @@ gst_omx_h264_enc_slice_mode_get_type(void)
   static const GEnumValue multislice_mode_types[] = {
     {GST_OMX_H264_ENC_SLICE_MODE_DISABLE, "disable multi-slice", "disable"},
     {GST_OMX_H264_ENC_SLICE_MODE_MB, "multi-slice based on macro blocks", "mb"},
-    {GST_OMX_H264_ENC_SLICE_MODE_BITS, "multi-slice based on slice size in bits", "bits"},
+    {GST_OMX_H264_ENC_SLICE_MODE_BITS, "multi-slice based on slice size in byte", "bits"},
     {0, NULL, NULL},
   };
 
@@ -553,7 +553,7 @@ update_param_avc (GstOMXH264Enc * self,
       return FALSE;
     }
 
-    error_corr.nResynchMarkerSpacing = self->multislice_value;
+    error_corr.nResynchMarkerSpacing = self->multislice_value << 3;
     error_corr.bEnableResync = (error_corr.nResynchMarkerSpacing > 0) ? OMX_TRUE : OMX_FALSE;
 
     err = gst_omx_component_set_parameter (GST_OMX_VIDEO_ENC (self)->enc,
