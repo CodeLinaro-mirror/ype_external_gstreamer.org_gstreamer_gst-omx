@@ -686,26 +686,26 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_LEFT,
-      g_param_spec_uint ("crop-left", "crop left, currently only support left=0",
-          "crop left (0xffffffff=component default)",
+      g_param_spec_uint ("crop-left", "crop left",
+          "crop left (0xffffffff=component default), should be 256 alignment, crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_LEFT_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_TOP,
-      g_param_spec_uint ("crop-top", "crop top, currently only support top=0",
-          "crop top (0xffffffff=component default)",
+      g_param_spec_uint ("crop-top", "crop top",
+          "crop top (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_TOP_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_WIDTH,
-      g_param_spec_uint ("crop-width", "crop width, the width should be aligned by 256",
-          "crop width (0xffffffff=component default)",
+      g_param_spec_uint ("crop-width", "crop width",
+          "crop width (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_HEIGHT,
-      g_param_spec_uint ("crop-height", "crop height, the height should be aligned by 256",
-          "crop height (0xffffffff=component default)",
+      g_param_spec_uint ("crop-height", "crop height",
+          "crop height (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
@@ -1596,31 +1596,19 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       break;
     case PROP_CROP_LEFT:
       self->crop_left = g_value_get_uint (value);
-      if (self->crop_left != 0) {
-        GST_ERROR_OBJECT(self, "crop left should be zero");
-        self->crop_left = GST_OMX_VIDEO_ENC_CROP_LEFT_DEFAULT;
+      if (self->crop_left % 256 != 0) {
+        g_warn_if_fail( self->crop_left % 256 == 0 && "crop left should be aligned by 256, automatically align it");
+        self->crop_left &= ~0xFF;
       }
       break;
     case PROP_CROP_TOP:
       self->crop_top = g_value_get_uint (value);
-      if (self->crop_top != 0) {
-        GST_ERROR_OBJECT(self, "crop top should be zero");
-        self->crop_top = GST_OMX_VIDEO_ENC_CROP_TOP_DEFAULT;
-      }
       break;
     case PROP_CROP_WIDTH:
       self->crop_width = g_value_get_uint (value);
-      if (self->crop_width % 256 != 0) {
-        GST_ERROR_OBJECT(self, "crop width should be aligned by 256");
-        self->crop_width = GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT;
-      }
       break;
     case PROP_CROP_HEIGHT:
       self->crop_height = g_value_get_uint (value);
-      if (self->crop_height % 256 != 0) {
-        GST_ERROR_OBJECT(self, "crop height should be aligned by 256");
-        self->crop_height = GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT;
-      }
       break;
 #endif
     default:
@@ -3284,7 +3272,7 @@ gst_omx_video_enc_fill_buffer (GstOMXVideoEnc * self, GstBuffer * inbuf,
       pMetaHandle->data[3] |= GBM_BO_USAGE_UBWC_ALIGNED_QTI;
     }
     pMetaBuffer->buffer_type = CameraSource;
-    GST_DEBUG_OBJECT (self, "fill meta buffer, buffer data size %d, max size %d, data[2] %d\n", size, maxsize, pMetaHandle->data[2]);
+    GST_DEBUG_OBJECT (self, "fill meta buffer, buffer data fd %d, size %d, max size %d, data[2] %d\n", (int)(pMetaHandle->data[0]), size, maxsize, pMetaHandle->data[2]);
     ret = TRUE;
     goto done;
   }
