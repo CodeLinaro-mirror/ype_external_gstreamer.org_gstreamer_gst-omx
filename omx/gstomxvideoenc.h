@@ -35,6 +35,14 @@ typedef struct PrependSPSPPSToIDRFramesParams {
   OMX_BOOL bEnable;
 } PrependSPSPPSToIDRFramesParams;
 #endif
+
+typedef enum {
+  GST_VIDEO_BITRATE_SAVING_MODE_DISABLE,
+  GST_VIDEO_BITRATE_SAVING_MODE_8BIT,
+  GST_VIDEO_BITRATE_SAVING_MODE_10BIT,
+  GST_VIDEO_BITRATE_SAVING_MODE_ALL,
+} GstOMXVideoEncBitrateSavingMode;
+
 G_BEGIN_DECLS
 
 #define GST_TYPE_OMX_VIDEO_ENC \
@@ -124,6 +132,7 @@ struct _GstOMXVideoEnc
   guint32 crop_width;
   guint32 crop_height;
 #endif
+  GstOMXVideoEncBitrateSavingMode bitrate_saving_mode;
 
   guint32 default_target_bitrate;
 
