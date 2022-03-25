@@ -260,6 +260,26 @@ gst_omx_video_enc_roi_quality_type (void)
   return qtype;
 }
 #endif
+#define GST_TYPE_OMX_VIDEO_ENC_BITRATE_SAVING_MODE (gst_omx_video_enc_get_bitrate_saving_mode ())
+static GType
+gst_omx_video_enc_get_bitrate_saving_mode (void)
+{
+  static GType qtype = 0;
+
+  if (qtype == 0) {
+    static const GEnumValue values[] = {
+      {GST_VIDEO_BITRATE_SAVING_MODE_DISABLE, "Disable", "disable"},
+      {GST_VIDEO_BITRATE_SAVING_MODE_8BIT, "Only enable 8 bit saving mode", "only enable 8 bit saving mode"},
+      {GST_VIDEO_BITRATE_SAVING_MODE_10BIT, "Only enable 10 bit saving mode", "only enable 10 bit saving mode"},
+      {GST_VIDEO_BITRATE_SAVING_MODE_ALL, "Enable all saving mode", "enable all saving mode"},
+      {0xffffffff, "Component Default", "default"},
+      {0, NULL, NULL}
+    };
+
+    qtype = g_enum_register_static ("GstOMXVideoEncBitrateSavingMode", values);
+  }
+  return qtype;
+}
 
 /* prototypes */
 static void gst_omx_video_enc_finalize (GObject * object);
@@ -341,6 +361,7 @@ enum
   PROP_CROP_WIDTH,
   PROP_CROP_HEIGHT,
 #endif
+  PROP_TARGET_BITRATE_SAVING_MODE,
 };
 
 /* FIXME: Better defaults */
@@ -387,6 +408,7 @@ enum
 #define GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT (0xffffffff)
 #define GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT (0xffffffff)
 #endif
+#define GST_OMX_VIDEO_ENC_BITRATE_SAVING_MODE_DEFAULT (0xffffffff)
 
 /* class initialization */
 #define do_init \
@@ -686,30 +708,38 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_LEFT,
-      g_param_spec_uint ("crop-left", "crop left, currently only support left=0",
-          "crop left (0xffffffff=component default)",
+      g_param_spec_uint ("crop-left", "crop left",
+          "crop left (0xffffffff=component default), should be 256 alignment, crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_LEFT_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_TOP,
-      g_param_spec_uint ("crop-top", "crop top, currently only support top=0",
-          "crop top (0xffffffff=component default)",
+      g_param_spec_uint ("crop-top", "crop top",
+          "crop top (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_TOP_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_WIDTH,
-      g_param_spec_uint ("crop-width", "crop width, the width should be aligned by 256",
-          "crop width (0xffffffff=component default)",
+      g_param_spec_uint ("crop-width", "crop width",
+          "crop width (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
   g_object_class_install_property (gobject_class, PROP_CROP_HEIGHT,
-      g_param_spec_uint ("crop-height", "crop height, the height should be aligned by 256",
-          "crop height (0xffffffff=component default)",
+      g_param_spec_uint ("crop-height", "crop height",
+          "crop height (0xffffffff=component default), crop feature only valid for NV12 without UBWC",
           0, G_MAXUINT, GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 #endif
+
+  g_object_class_install_property (gobject_class, PROP_TARGET_BITRATE_SAVING_MODE,
+      g_param_spec_enum ("bps-saving-mode", "Bps saving mode",
+          "Bitrate saving mode (0xffffffff=component default)",
+          GST_TYPE_OMX_VIDEO_ENC_BITRATE_SAVING_MODE,
+          GST_OMX_VIDEO_ENC_BITRATE_SAVING_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
 
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
@@ -790,7 +820,7 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->crop_width = GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT;
   self->crop_height = GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT;
 #endif
-
+  self->bitrate_saving_mode = GST_OMX_VIDEO_ENC_BITRATE_SAVING_MODE_DEFAULT;
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
 
@@ -1372,7 +1402,19 @@ gst_omx_video_enc_open (GstVideoEncoder * encoder)
       }
     }
 #endif
+    if (self->enc && self->bitrate_saving_mode != 0xffffffff) {
+      err =
+        gst_omx_component_set_config (self->enc,
+        OMX_QTIIndexConfigContentAdaptiveCoding, &(self->bitrate_saving_mode));
 
+      if (err != OMX_ErrorNone) {
+        GST_ERROR_OBJECT (self,
+          "Failed to set bitrate saving mode: %s (0x%08x)",
+          gst_omx_error_to_string (err), err);
+      } else {
+        GST_INFO_OBJECT(self, "set bitrate saving mode %d\n", self->bitrate_saving_mode);
+      }
+    }
   }
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   if (!set_zynqultrascaleplus_props (self))
@@ -1481,6 +1523,9 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
               gst_omx_error_to_string (err), err);
       }
       GST_OBJECT_UNLOCK (self);
+      break;
+    case PROP_TARGET_BITRATE_SAVING_MODE:
+      self->bitrate_saving_mode = g_value_get_enum (value);
       break;
     case PROP_QUANT_I_FRAMES:
       self->quant_i_frames = g_value_get_uint (value);
@@ -1596,31 +1641,19 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       break;
     case PROP_CROP_LEFT:
       self->crop_left = g_value_get_uint (value);
-      if (self->crop_left != 0) {
-        GST_ERROR_OBJECT(self, "crop left should be zero");
-        self->crop_left = GST_OMX_VIDEO_ENC_CROP_LEFT_DEFAULT;
+      if (self->crop_left % 256 != 0) {
+        g_warn_if_fail( self->crop_left % 256 == 0 && "crop left should be aligned by 256, automatically align it");
+        self->crop_left &= ~0xFF;
       }
       break;
     case PROP_CROP_TOP:
       self->crop_top = g_value_get_uint (value);
-      if (self->crop_top != 0) {
-        GST_ERROR_OBJECT(self, "crop top should be zero");
-        self->crop_top = GST_OMX_VIDEO_ENC_CROP_TOP_DEFAULT;
-      }
       break;
     case PROP_CROP_WIDTH:
       self->crop_width = g_value_get_uint (value);
-      if (self->crop_width % 256 != 0) {
-        GST_ERROR_OBJECT(self, "crop width should be aligned by 256");
-        self->crop_width = GST_OMX_VIDEO_ENC_CROP_WIDTH_DEFAULT;
-      }
       break;
     case PROP_CROP_HEIGHT:
       self->crop_height = g_value_get_uint (value);
-      if (self->crop_height % 256 != 0) {
-        GST_ERROR_OBJECT(self, "crop height should be aligned by 256");
-        self->crop_height = GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT;
-      }
       break;
 #endif
     default:
@@ -1767,6 +1800,9 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
       g_value_set_uint(value,self->crop_height);
       break;
 #endif
+    case PROP_TARGET_BITRATE_SAVING_MODE:
+      g_value_set_enum (value, self->bitrate_saving_mode);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
