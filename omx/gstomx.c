@@ -1829,7 +1829,8 @@ gst_omx_port_deallocate_buffers_unlocked (GstOMXPort * port)
   GST_INFO_OBJECT (comp->parent, "Deallocating buffers of %s port %u",
       comp->name, port->index);
 
-  gst_omx_component_handle_messages (port->comp);
+  if (port->comp)
+    gst_omx_component_handle_messages (port->comp);
 
   if (!port->buffers) {
     GST_DEBUG_OBJECT (comp->parent, "No buffers allocated for %s port %u",
