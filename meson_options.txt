@@ -12,6 +12,8 @@ option('struct_packing', type : 'combo',
     description : 'Force OpenMAX struct packing')
 option('enable-target-vpu554', type : 'string', value : '',
     description : 'enable target vpu554')
+option('enable-target-vpu554-video-6155', type : 'string', value : '',
+    description : 'enable target vpu on 6155 platform')
 
 # Common feature options
 option('examples', type : 'feature', value : 'auto', yield : true)
