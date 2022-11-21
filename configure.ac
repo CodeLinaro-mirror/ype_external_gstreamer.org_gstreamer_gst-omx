@@ -194,6 +194,12 @@ if test "x$target_vpu554" = "xyes"; then
 AC_DEFINE(_USE_TARGET_VPU554_, 1, [vpu554 related platform support])
 fi
 
+AC_ARG_ENABLE([target-vpu554-video-6155],
+        AC_HELP_STRING([--enable-target-vpu554-video-6155],
+                [Enable conditional compile for target VPU554 video 6155 [default=no]]),
+        [target_vpu554_video_6155="${enableval}"])
+AM_CONDITIONAL(TARGET_VPU554_VIDEO_6155, [test "x$target_vpu554_video_6155" = "xyes"])
+
 dnl Check for -Bsymbolic-functions linker flag used to avoid
 dnl intra-library PLT jumps, if available.
 AC_ARG_ENABLE(Bsymbolic,

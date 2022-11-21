@@ -232,6 +232,9 @@ if omx_enable_target_vpu554 == 'yes'
 else
   cdata.set('_USE_TARGET_VPU554_', 0)
 endif
+
+omx_enable_target_vpu554_video_6155 = get_option('enable-target-vpu554-video-6155')
+
 extra_video_headers = ''
 # Check for optional OpenMAX extension headers
 
