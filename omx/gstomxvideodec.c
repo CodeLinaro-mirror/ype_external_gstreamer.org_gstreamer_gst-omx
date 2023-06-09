@@ -288,6 +288,13 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
       "gst out time: %" GST_TIME_FORMAT ", omx time: %" G_GINT64_FORMAT,
       GST_TIME_ARGS (out_buf->pts), pBuffer->omx_buf->nTimeStamp);
 
+    guint y_stride = 0,y_sclines = 0;
+    guint y_ubwc_plane = 0;
+    guint y_meta_stride = 0, y_meta_scanlines = 0;
+    guint y_meta_plane = 0;
+    guint frame_width = dec->dec_out_port->port_def.format.video.nFrameWidth;
+    guint frame_height = dec->dec_out_port->port_def.format.video.nFrameHeight;
+
     /* only add videometa on the buffer for NV12 for later map */
     if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12) {
       strides[0] = strides[1] =
@@ -295,12 +302,42 @@ _omx_out_buffer_create (GstOMXVideoDec * dec, GstOMXBuffer * pBuffer)
       offsets[0] = 0;
       offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12,
           GST_VIDEO_INFO_HEIGHT (vinfo));
-    }else{
+    } else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_UBWC) {
       strides[0] = strides[1] =
           VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
       offsets[0] = 0;
-      offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC,
-          GST_VIDEO_INFO_HEIGHT (vinfo));
+      y_stride = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, frame_width);
+      y_sclines = VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, frame_height);
+      y_meta_stride = VENUS_Y_META_STRIDE(COLOR_FMT_NV12_UBWC, frame_width);
+      y_meta_scanlines = VENUS_Y_META_SCANLINES(COLOR_FMT_NV12_UBWC, frame_height);
+      y_meta_plane = MSM_MEDIA_ALIGN(y_meta_stride * y_meta_scanlines, 4096);
+      y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
+
+      offsets[1] = y_meta_plane + y_ubwc_plane;
+
+      GST_LOG_OBJECT (dec,
+          "NV12_UBWC Output WxH : %dx%d Frame WxH : %dx%d Offset[1](start of UV_Meta_Plane) : 0x%x\n",
+          GST_VIDEO_INFO_WIDTH (vinfo), GST_VIDEO_INFO_HEIGHT (vinfo), frame_width, frame_height,
+          offsets[1]);
+    } else if (GST_VIDEO_INFO_FORMAT (vinfo) == GST_VIDEO_FORMAT_NV12_10LE32_UBWC) {
+      strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
+      offsets[0] = 0;
+      y_stride = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, frame_width);
+      /* there are two layouts for non-32 10bit bitstream:  pic_height_in_luma_sample 32-aligned
+       * and 16-aligned. here the actual aligned FrameHeight format.video.nFrameHeight instead
+       * of GST_VIDEO_INFO_HEIGHT (vinfo) need be used for calculating y_sclines */
+      y_sclines = VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, frame_height);
+      y_meta_stride = VENUS_Y_META_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, frame_width);
+      y_meta_scanlines = VENUS_Y_META_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, frame_height);
+      y_meta_plane = MSM_MEDIA_ALIGN(y_meta_stride * y_meta_scanlines, 4096);
+      y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
+
+      offsets[1] = y_meta_plane + y_ubwc_plane;
+
+      GST_LOG_OBJECT (dec,
+          "TP10_UBWC Output WxH : %dx%d Frame WxH : %dx%d Offset[1](start of UV_Meta_Plane) : 0x%x\n",
+          GST_VIDEO_INFO_WIDTH (vinfo), GST_VIDEO_INFO_HEIGHT (vinfo), frame_width, frame_height,
+          offsets[1]);
     }
     gstVMeta = gst_buffer_add_video_meta_full (out_buf, GST_VIDEO_FRAME_FLAG_NONE,
         GST_VIDEO_INFO_FORMAT (vinfo), GST_VIDEO_INFO_WIDTH (vinfo),
@@ -3919,7 +3956,15 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   GstVaInfo *va_info = NULL;
   GstOMXBuffer *last_buffer = NULL;
   OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *pPMEMInfo = NULL;
-
+  GstVideoInfo *vinfo;
+  GstVideoCodecState *state =
+      gst_video_decoder_get_output_state (GST_VIDEO_DECODER (self));
+  if (state)
+    vinfo = &state->info;
+  else {
+    g_warn_if_fail(FALSE && "state should not be NULL here!");
+    return NULL;
+  }
   last_buffer = (GstOMXBuffer *) g_list_nth_data (self->outstanding_bufs, 0);
   pPMEMInfo  = (OMX_QCOM_PLATFORM_PRIVATE_PMEM_INFO *)
     ((OMX_QCOM_PLATFORM_PRIVATE_LIST *)
@@ -3972,19 +4017,51 @@ _get_gst_buffer_from_last_buffer (GstOMXVideoDec * self)
   height = out_port_def.format.video.nFrameHeight;
   format =
     gst_omx_video_get_format_from_omx (out_port_def.format.video.eColorFormat);
+
+  /* for ubwc output the offset[1] is set at the start of UV_Meta_Plane */
+  guint y_stride = 0,y_sclines = 0;
+  guint y_ubwc_plane = 0;
+  guint y_meta_stride = 0, y_meta_scanlines = 0;
+  guint y_meta_plane = 0;
+
   /* to ensure NV12 map correctly in case per the stride is specicial */
   if (format == GST_VIDEO_FORMAT_NV12) {
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12, GST_VIDEO_INFO_WIDTH (vinfo));
     offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, height);
+    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12, GST_VIDEO_INFO_HEIGHT (vinfo));
   }else if (format == GST_VIDEO_FORMAT_NV12_UBWC){
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
     offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
+    y_stride = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
+    y_sclines = VENUS_Y_SCANLINES(COLOR_FMT_NV12_UBWC, height);
+    y_meta_stride = VENUS_Y_META_STRIDE(COLOR_FMT_NV12_UBWC, width);
+    y_meta_scanlines = VENUS_Y_META_SCANLINES(COLOR_FMT_NV12_UBWC, height);
+    y_meta_plane = MSM_MEDIA_ALIGN(y_meta_stride * y_meta_scanlines, 4096);
+    y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
+
+    offsets[1] = y_meta_plane + y_ubwc_plane;
+
+    GST_LOG_OBJECT (self,
+        "NV12_UBWC Output WxH : %dx%d Frame WxH : %dx%d Offset[1](start of UV_Meta_Plane) : 0x%x\n",
+        GST_VIDEO_INFO_WIDTH (vinfo), GST_VIDEO_INFO_HEIGHT (vinfo), width, height, offsets[1]);
   }else if (format == GST_VIDEO_FORMAT_NV12_10LE32_UBWC) {
-    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, width);
+    strides[0] = strides[1] = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, GST_VIDEO_INFO_WIDTH (vinfo));
     offsets[0] = 0;
-    offsets[1] = strides[0] * VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, height);//Actually, it's not correct. However, HW don't care offsets[1], SW totally couldn't handle UBWC.
+    y_stride = VENUS_Y_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, width);
+    /* there are two layouts for non-32 10bit bitstream:  pic_height_in_luma_sample 32-aligned
+     * and 16-aligned. here the actual aligned FrameHeight format.video.nFrameHeight instead
+     * of GST_VIDEO_INFO_HEIGHT (vinfo) need be used for calculating y_sclines */
+    y_sclines = VENUS_Y_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, height);
+    y_meta_stride = VENUS_Y_META_STRIDE(COLOR_FMT_NV12_BPP10_UBWC, width);
+    y_meta_scanlines = VENUS_Y_META_SCANLINES(COLOR_FMT_NV12_BPP10_UBWC, height);
+    y_meta_plane = MSM_MEDIA_ALIGN(y_meta_stride * y_meta_scanlines, 4096);
+    y_ubwc_plane = MSM_MEDIA_ALIGN(y_stride * y_sclines, 4096);
+
+    offsets[1] = y_meta_plane + y_ubwc_plane;
+
+    GST_LOG_OBJECT (self,
+        "TP10_UBWC Output WxH : %dx%d Frame WxH : %dx%d Offset[1](start of UV_Meta_Plane) : 0x%x\n",
+        GST_VIDEO_INFO_WIDTH (vinfo), GST_VIDEO_INFO_HEIGHT (vinfo), width, height, offsets[1]);
   }
 
   gstVMeta = gst_buffer_add_video_meta_full (buf, GST_VIDEO_FRAME_FLAG_NONE,
