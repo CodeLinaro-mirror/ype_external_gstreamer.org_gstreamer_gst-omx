@@ -111,6 +111,7 @@ struct _GstOMXVideoDec
   gboolean low_latency_mode;
   gboolean secure;
   gboolean input_buffer_sharing;
+  gboolean deinterlace_mode;
 };
 
 struct _GstOMXVideoDecClass
