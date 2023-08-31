@@ -121,6 +121,7 @@ enum
   PROP_LOW_LATENCY,
   PROP_SECURE,
   PROP_INPUT_BUFFER_SHARING,
+  PROP_DEINTERLACE,
 };
 
 #define GST_OMX_VIDEO_DEC_INTERNAL_ENTROPY_BUFFERS_DEFAULT (5)
@@ -128,6 +129,7 @@ enum
 #define GST_OMX_VIDEO_DEC_LOW_LATENCY_MODE_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_INPUT_BUFFER_SHARING_DEFAULT          (FALSE)
+#define GST_OMX_VIDEO_DEC_DEINTERLACE_MODE_DEFAULT          (TRUE)
 
 /* class initialization */
 
@@ -400,6 +402,9 @@ gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     case PROP_INPUT_BUFFER_SHARING:
       self->input_buffer_sharing = g_value_get_boolean (value);
       break;
+    case PROP_DEINTERLACE:
+      self->deinterlace_mode = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -429,6 +434,9 @@ gst_omx_video_dec_get_property (GObject * object, guint prop_id,
       break;
     case PROP_INPUT_BUFFER_SHARING:
       g_value_set_boolean (value, self->input_buffer_sharing);
+      break;
+    case PROP_DEINTERLACE:
+      g_value_set_boolean (value, self->deinterlace_mode);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -487,6 +495,12 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class, PROP_DEINTERLACE,
+      g_param_spec_boolean ("deinterlace", "deinterlace output mode",
+          "If disable, decoder output should not be deinterlaced",
+          GST_OMX_VIDEO_DEC_DEINTERLACE_MODE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
 
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_change_state);
@@ -545,6 +559,8 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   self->low_latency_mode = GST_OMX_VIDEO_DEC_LOW_LATENCY_MODE_DEFAULT;
   self->secure = GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT;
   self->input_buffer_sharing = GST_OMX_VIDEO_DEC_INPUT_BUFFER_SHARING_DEFAULT;
+  self->deinterlace_mode = GST_OMX_VIDEO_DEC_DEINTERLACE_MODE_DEFAULT;
+
 }
 
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
@@ -775,6 +791,23 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
         (OMX_PTR)&sPortDef);
     if (err != OMX_ErrorNone) {
       GST_ERROR_OBJECT(self, "Error GetParameter OMX_IndexParamPortDefinition PORT_INDEX_IN");
+    }
+  }
+
+  if (!self->deinterlace_mode) {
+    OMX_ERRORTYPE err;
+    OMX_VENDOR_DEINTERLACE param;
+
+    GST_OMX_INIT_STRUCT (&param);
+    param.nSize = sizeof(OMX_VENDOR_DEINTERLACE);
+    param.nDeinterlace = 0;
+    err = gst_omx_component_set_config (self->dec, OMX_IndexVendorVideoDeinterlace, (OMX_PTR)&param);
+    if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT (self,
+        "Failed to SET deinterlace mode: %s (0x%08x)",
+        gst_omx_error_to_string (err), err);
+    } else {
+      GST_INFO_OBJECT(self, "deinterlace mode: %d", param.nDeinterlace);
     }
   }
 
