@@ -112,6 +112,7 @@ struct _GstOMXVideoDec
   gboolean secure;
   gboolean input_buffer_sharing;
   gboolean deinterlace_mode;
+  gboolean omx_skipcropupdate;
 };
 
 struct _GstOMXVideoDecClass

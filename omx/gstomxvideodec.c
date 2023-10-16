@@ -122,6 +122,7 @@ enum
   PROP_SECURE,
   PROP_INPUT_BUFFER_SHARING,
   PROP_DEINTERLACE,
+  PROP_SKIPCROPUPDATE,
 };
 
 #define GST_OMX_VIDEO_DEC_INTERNAL_ENTROPY_BUFFERS_DEFAULT (5)
@@ -130,6 +131,7 @@ enum
 #define GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_INPUT_BUFFER_SHARING_DEFAULT          (FALSE)
 #define GST_OMX_VIDEO_DEC_DEINTERLACE_MODE_DEFAULT          (TRUE)
+#define GST_OMX_VIDEO_DEC_SKIPCROPUPDATE_DEFAULT            (TRUE)
 
 /* class initialization */
 
@@ -405,6 +407,9 @@ gst_omx_video_dec_set_property (GObject * object, guint prop_id,
     case PROP_DEINTERLACE:
       self->deinterlace_mode = g_value_get_boolean (value);
       break;
+    case PROP_SKIPCROPUPDATE:
+      self->omx_skipcropupdate = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -437,6 +442,9 @@ gst_omx_video_dec_get_property (GObject * object, guint prop_id,
       break;
     case PROP_DEINTERLACE:
       g_value_set_boolean (value, self->deinterlace_mode);
+      break;
+    case PROP_SKIPCROPUPDATE:
+      g_value_set_boolean (value, self->omx_skipcropupdate);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -502,6 +510,13 @@ gst_omx_video_dec_class_init (GstOMXVideoDecClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (gobject_class, PROP_SKIPCROPUPDATE,
+      g_param_spec_boolean ("omx-skipcropupdate", "set omx to skipcropupdate",
+          "If set to true, omx will skipcropupdate",
+          GST_OMX_VIDEO_DEC_SKIPCROPUPDATE_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_dec_change_state);
 
@@ -560,6 +575,7 @@ gst_omx_video_dec_init (GstOMXVideoDec * self)
   self->secure = GST_OMX_VIDEO_DEC_SECURE_PLAYBACK_DEFAULT;
   self->input_buffer_sharing = GST_OMX_VIDEO_DEC_INPUT_BUFFER_SHARING_DEFAULT;
   self->deinterlace_mode = GST_OMX_VIDEO_DEC_DEINTERLACE_MODE_DEFAULT;
+  self->omx_skipcropupdate = GST_OMX_VIDEO_DEC_SKIPCROPUPDATE_DEFAULT;
 
 }
 
@@ -3102,6 +3118,25 @@ out:
   return OMX_COLOR_FormatUnused;
 }
 
+static void
+gst_omx_video_dec_set_skipcropupdate (GstOMXVideoDec * self)
+{
+  OMX_ERRORTYPE err;
+  OMX_VENDOR_SKIP_CROP_UPDATE_IN_RECFG param;
+
+  GST_OMX_INIT_STRUCT (&param);
+  param.nSize = sizeof(OMX_VENDOR_SKIP_CROP_UPDATE_IN_RECFG);
+  param.nSkipCropUpdate = 1;
+  err = gst_omx_component_set_config (self->dec, OMX_IndexVendorVideoSkipCropUpdateInRecfg, (OMX_PTR)&param);
+  if (err != OMX_ErrorNone) {
+    GST_ERROR_OBJECT (self,
+        "Failed to set skipcropupdate: %s (0x%08x)",
+        gst_omx_error_to_string (err), err);
+  } else {
+    GST_INFO_OBJECT(self, "set skipcropupdate: %d", param.nSkipCropUpdate);
+  }
+}
+
 static gboolean
 gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
     GstVideoCodecState * state)
@@ -3240,6 +3275,10 @@ gst_omx_video_dec_set_format (GstVideoDecoder * decoder,
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   gst_omx_video_dec_set_latency (self);
 #endif
+
+  if (self->omx_skipcropupdate) {
+    gst_omx_video_dec_set_skipcropupdate(self);
+  }
 
   self->downstream_flow_ret = GST_FLOW_OK;
   return TRUE;
