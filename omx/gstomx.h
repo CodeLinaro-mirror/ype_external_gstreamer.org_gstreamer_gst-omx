@@ -377,6 +377,7 @@ struct _GstOMXPort {
   gboolean rect_changed;
   gboolean enc_share_frame_buffer;
   gboolean input_buffer_sharing;
+  gboolean dynamic_input_buffer_mode;
 };
 
 struct _GstOMXComponent {

@@ -249,7 +249,7 @@ gst_omx_buffer_reset (GstOMXBuffer * buf)
   GST_OMX_SET_TICKS (buf->omx_buf->nTimeStamp, G_GUINT64_CONSTANT (0));
 }
 
-static void gst_omx_buffer_unmap (GstOMXBuffer * buffer);
+static void gst_omx_buffer_unmap (GstOMXBuffer * buffer, gboolean dynamic_input_buffer_mode);
 
 /* NOTE: Call with comp->lock, comp->messages_lock will be used */
 void
@@ -431,12 +431,19 @@ gst_omx_component_handle_messages (GstOMXComponent * comp)
 
           GST_LOG_OBJECT (comp->parent, "ETBD %s port %u emptied buffer %p (%p) (%p)",
               comp->name, buf->port->index, buf, buf->omx_buf->pBuffer, buf->omx_buf);
-          gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+
+          if (port->dynamic_input_buffer_mode)
+            gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
               gst_message_new_element (GST_OBJECT_CAST (comp->parent),
-                gst_structure_new ("omx-dec-buf-fd", "buf-fd", G_TYPE_POINTER, buf->omx_buf, NULL)));
+                gst_structure_new ("omx-video-sec-etbd", "input-buf", G_TYPE_POINTER, buf->input_buffer, NULL)));
+
+          if (port->input_buffer_sharing)
+            gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
+                gst_message_new_element (GST_OBJECT_CAST (comp->parent),
+                  gst_structure_new ("omx-dec-buf-fd", "buf-fd", G_TYPE_POINTER, buf->omx_buf, NULL)));
 
           /* Release and unmap the parent buffer, if any */
-          gst_omx_buffer_unmap (buf);
+          gst_omx_buffer_unmap (buf, port->dynamic_input_buffer_mode);
         } else {
           /* Output buffer contains output now or
            * the port was flushed */
@@ -819,7 +826,7 @@ EventHandler (OMX_HANDLETYPE hComponent, OMX_PTR pAppData, OMX_EVENTTYPE eEvent,
 }
 
 static void
-gst_omx_buffer_unmap (GstOMXBuffer * buffer)
+gst_omx_buffer_unmap (GstOMXBuffer * buffer, gboolean dynamic_input_buffer_mode)
 {
   g_return_if_fail (buffer != NULL);
 
@@ -838,7 +845,8 @@ gst_omx_buffer_unmap (GstOMXBuffer * buffer)
     if (buffer->input_buffer_mapped)
       gst_buffer_unmap (buffer->input_buffer, &buffer->map);
     buffer->input_buffer_mapped = FALSE;
-    g_clear_pointer (&buffer->input_buffer, gst_buffer_unref);
+    if (!dynamic_input_buffer_mode)
+      g_clear_pointer (&buffer->input_buffer, gst_buffer_unref);
   }
 }
 
