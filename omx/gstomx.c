@@ -2724,7 +2724,7 @@ gst_omx_port_allocate_buffers_unlocked (GstOMXPort * port,
             OMX_AllocateBuffer (comp->handle, &buf->omx_buf, port->index, buf,
             port->port_def.nBufferSize);
         if (port->input_buffer_sharing) {
-          GST_ERROR("alloc buffer:%p fd:%d", buf->omx_buf, (gint32)buf->omx_buf->pBuffer);
+          GST_INFO_OBJECT (comp->parent, "alloc buffer:%p fd:%d", buf->omx_buf, (gint32)buf->omx_buf->pBuffer);
           gst_element_post_message (GST_ELEMENT_CAST (comp->parent),
               gst_message_new_element (GST_OBJECT_CAST (comp->parent),
                 gst_structure_new ("omx-dec-buf-fd", "buf-fd", G_TYPE_POINTER, buf->omx_buf, NULL)));
