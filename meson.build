@@ -346,9 +346,9 @@ have_spspps = cc.has_header_symbol(
 if not have_spspps
   cdata.set('NO_DEF_SPSPPSPAR', 1)
 endif
-if gstgl_dep.found()
-  cdata.set ('HAVE_GST_GL', 1)
-endif
+#if gstgl_dep.found()
+#  cdata.set ('HAVE_GST_GL', 1)
+#endif
 
 if x11_dep.found()
   cdata.set ('HAVE_X11', 1)
