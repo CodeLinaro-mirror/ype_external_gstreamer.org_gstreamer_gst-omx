@@ -18,6 +18,12 @@
  *
  */
 
+/*
+ * Changes from Qualcomm Technologies, Inc. are provided under the following license:
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
@@ -31,6 +37,7 @@
 #include <media/msm_media_info.h>
 #endif
 #include <string.h>
+#include <gst/video/video-color.h>
 
 #include "gstomxbufferpool.h"
 #include "gstomxvideo.h"
@@ -55,6 +62,178 @@ struct StoreMetaDataInBuffersParams {  //actually, defined in HardwareAPI.h
     OMX_U32 nPortIndex;
     OMX_BOOL bStoreMetaData;
 };
+
+//below enum and ColorAspects definition are copied from VideoAPI.h
+// this is in sync with the range values in graphics.h
+enum Range {
+  RangeUnspecified,
+  RangeFull,
+  RangeLimited,
+  RangeOther = 0xff,
+};
+
+enum Primaries {
+  PrimariesUnspecified,
+  PrimariesBT709_5,       // Rec.ITU-R BT.709-5 or equivalent
+  PrimariesBT470_6M,      // Rec.ITU-R BT.470-6 System M or equivalent
+  PrimariesBT601_6_625,   // Rec.ITU-R BT.601-6 625 or equivalent
+  PrimariesBT601_6_525,   // Rec.ITU-R BT.601-6 525 or equivalent
+  PrimariesGenericFilm,   // Generic Film
+  PrimariesBT2020,        // Rec.ITU-R BT.2020 or equivalent
+  PrimariesOther = 0xff,
+};
+
+// this partially in sync with the transfer values in graphics.h prior to the transfers
+// unlikely to be required by Android section
+enum Transfer  {
+  TransferUnspecified,
+  TransferLinear,         // Linear transfer characteristics
+  TransferSRGB,           // sRGB or equivalent
+  TransferSMPTE170M,      // SMPTE 170M or equivalent (e.g. BT.601/709/2020)
+  TransferGamma22,        // Assumed display gamma 2.2
+  TransferGamma28,        // Assumed display gamma 2.8
+  TransferST2084,         // SMPTE ST 2084 for 10/12/14/16 bit systems
+  TransferHLG,            // ARIB STD-B67 hybrid-log-gamma
+
+  // transfers unlikely to be required by Android
+  TransferSMPTE240M = 0x40, // SMPTE 240M
+  TransferXvYCC,          // IEC 61966-2-4
+  TransferBT1361,         // Rec.ITU-R BT.1361 extended gamut
+  TransferST428,          // SMPTE ST 428-1
+  TransferOther = 0xff,
+};
+
+enum MatrixCoeffs  {
+  MatrixUnspecified,
+  MatrixBT709_5,          // Rec.ITU-R BT.709-5 or equivalent
+  MatrixBT470_6M,         // KR=0.30, KB=0.11 or equivalent
+  MatrixBT601_6,          // Rec.ITU-R BT.601-6 625 or equivalent
+  MatrixSMPTE240M,        // SMPTE 240M or equivalent
+  MatrixBT2020,           // Rec.ITU-R BT.2020 non-constant luminance
+  MatrixBT2020Constant,   // Rec.ITU-R BT.2020 constant luminance
+  MatrixOther = 0xff,
+};
+
+struct __attribute__ ((__packed__)) ColorAspects {
+  uint32_t mRange;                // IN/OUT
+  uint32_t mPrimaries;        // IN/OUT
+  uint32_t mTransfer;          // IN/OUT
+  uint32_t mMatrixCoeffs;  // IN/OUT
+};
+
+typedef struct DescribeColorAspectsParams { //actually, defined in HardwareAPI.h
+    OMX_U32 nSize;                 // IN
+    OMX_VERSIONTYPE nVersion;      // IN
+    OMX_U32 nPortIndex;            // IN
+    OMX_BOOL bRequestingDataSpace; // IN
+    OMX_BOOL bDataSpaceChanged;    // IN
+    OMX_U32 nPixelFormat;          // IN
+    OMX_U32 nDataSpace;            // OUT
+    struct ColorAspects sAspects;         // IN/OUT
+}DescribeColorAspectsParams;
+
+
+static enum Range toOMXVideoFullRange(GstVideoColorRange range)
+{
+  enum Range ret = RangeUnspecified;
+  if (range == GST_VIDEO_COLOR_RANGE_0_255) {
+    ret = RangeFull;
+  } else if (range == GST_VIDEO_COLOR_RANGE_16_235) {
+    ret = RangeLimited;
+  }
+  return ret;
+}
+
+static enum Primaries toOMXVideoPrimaries(GstVideoColorPrimaries primaries)
+{
+  enum Primaries ret = PrimariesUnspecified;
+  switch (primaries) {
+    case GST_VIDEO_COLOR_PRIMARIES_BT709:
+      ret = PrimariesBT709_5;
+      break;
+    case GST_VIDEO_COLOR_PRIMARIES_BT470M:
+      ret = PrimariesBT470_6M;
+      break;
+    case GST_VIDEO_COLOR_PRIMARIES_BT470BG:
+      ret = PrimariesBT601_6_625;
+      break;
+    case GST_VIDEO_COLOR_PRIMARIES_SMPTE170M:
+      ret = PrimariesBT601_6_525;
+      break;
+    case GST_VIDEO_COLOR_PRIMARIES_FILM:
+      ret = PrimariesGenericFilm;
+      break;
+    case GST_VIDEO_COLOR_PRIMARIES_BT2020:
+      ret = PrimariesBT2020;
+      break;
+    default:
+      break;
+  }
+  return ret;
+}
+
+static enum MatrixCoeffs toOMXVideoMatrixCoeffs(GstVideoColorMatrix matrix)
+{
+  enum MatrixCoeffs ret = MatrixUnspecified;
+  switch (matrix) {
+    case GST_VIDEO_COLOR_MATRIX_BT709:
+      ret = MatrixBT709_5;
+      break;
+    case GST_VIDEO_COLOR_MATRIX_FCC:
+      ret = MatrixBT470_6M;
+      break;
+    case GST_VIDEO_COLOR_MATRIX_BT601:
+      ret = MatrixBT601_6;
+      break;
+    case GST_VIDEO_COLOR_MATRIX_SMPTE240M:
+      ret = MatrixSMPTE240M;
+      break;
+    case GST_VIDEO_COLOR_MATRIX_BT2020:
+      ret = MatrixBT2020;
+      break;
+    default:
+      break;
+  }
+  return ret;
+}
+
+static enum Transfer toOMXVideoTransfer(GstVideoTransferFunction transfer)
+{
+  enum Transfer ret = TransferUnspecified;
+  switch (transfer) {
+    case GST_VIDEO_TRANSFER_GAMMA10:
+      ret = TransferLinear;
+      break;
+    case GST_VIDEO_TRANSFER_GAMMA22:
+      ret = TransferGamma22;
+      break;
+    case GST_VIDEO_TRANSFER_GAMMA28:
+      ret = TransferGamma28;
+      break;
+    case GST_VIDEO_TRANSFER_BT601:
+    case GST_VIDEO_TRANSFER_BT709:
+    case GST_VIDEO_TRANSFER_BT2020_10:
+    case GST_VIDEO_TRANSFER_BT2020_12:
+      ret = TransferSMPTE170M;
+      break;
+    case GST_VIDEO_TRANSFER_SMPTE240M:
+      ret = TransferSMPTE240M;
+      break;
+    case GST_VIDEO_TRANSFER_SRGB:
+      ret = TransferSRGB;
+      break;
+    case GST_VIDEO_TRANSFER_SMPTE2084:
+      ret = TransferST2084;
+      break;
+    case GST_VIDEO_TRANSFER_ARIB_STD_B67:
+      ret = TransferHLG;
+      break;
+    default:
+      break;
+  }
+  return ret;
+}
+
 GST_DEBUG_CATEGORY_STATIC (gst_omx_video_enc_debug_category);
 #define GST_CAT_DEFAULT gst_omx_video_enc_debug_category
 
@@ -363,6 +542,7 @@ enum
   PROP_CROP_HEIGHT,
 #endif
   PROP_TARGET_BITRATE_SAVING_MODE,
+  PROP_EMBED_COLOR_SPACE_INFO,
 };
 
 /* FIXME: Better defaults */
@@ -410,6 +590,7 @@ enum
 #define GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT (0xffffffff)
 #endif
 #define GST_OMX_VIDEO_ENC_BITRATE_SAVING_MODE_DEFAULT (0xffffffff)
+#define GST_OMX_VIDEO_ENC_EMBED_COLOR_SPACE_INFO_DEFAULT FALSE
 
 /* class initialization */
 #define do_init \
@@ -742,6 +923,13 @@ gst_omx_video_enc_class_init (GstOMXVideoEncClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
           GST_PARAM_MUTABLE_READY));
 
+  g_object_class_install_property (G_OBJECT_CLASS (klass),
+      PROP_EMBED_COLOR_SPACE_INFO,
+      g_param_spec_boolean ("embed-color-space-info", "embed color space info",
+          "embed color space info in VUI, only workable for h264/h265 encoding",
+          GST_OMX_VIDEO_ENC_EMBED_COLOR_SPACE_INFO_DEFAULT,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
   element_class->change_state =
       GST_DEBUG_FUNCPTR (gst_omx_video_enc_change_state);
 
@@ -822,6 +1010,7 @@ gst_omx_video_enc_init (GstOMXVideoEnc * self)
   self->crop_height = GST_OMX_VIDEO_ENC_CROP_HEIGHT_DEFAULT;
 #endif
   self->bitrate_saving_mode = GST_OMX_VIDEO_ENC_BITRATE_SAVING_MODE_DEFAULT;
+  self->embed_color_space_info = GST_OMX_VIDEO_ENC_EMBED_COLOR_SPACE_INFO_DEFAULT;
   g_mutex_init (&self->drain_lock);
   g_cond_init (&self->drain_cond);
 
@@ -1049,6 +1238,35 @@ set_zynqultrascaleplus_props (GstOMXVideoEnc * self)
   return TRUE;
 }
 #endif
+
+static gboolean
+update_describe_color_aspects (GstOMXVideoEnc *self, GstVideoColorRange range, GstVideoColorPrimaries primaries,
+    GstVideoColorMatrix matrix, GstVideoTransferFunction transfer_char)
+{
+  DescribeColorAspectsParams color_aspects_param;
+  GST_OMX_INIT_STRUCT (&color_aspects_param);
+  color_aspects_param.nPortIndex = self->enc_out_port->index;
+
+  color_aspects_param.sAspects.mRange = toOMXVideoFullRange(range);
+  color_aspects_param.sAspects.mPrimaries = toOMXVideoPrimaries(primaries);
+  color_aspects_param.sAspects.mMatrixCoeffs = toOMXVideoMatrixCoeffs(matrix);
+  color_aspects_param.sAspects.mTransfer = toOMXVideoTransfer(transfer_char);
+  GST_INFO_OBJECT(self, "the full range is %d, primaries %d, matrixCoeffs %d, transfer %d",
+    range, primaries, matrix, transfer_char);
+  GST_INFO_OBJECT(self, "omx color space the full range is %d, primaries %d, matrixCoeffs %d, transfer %d",
+      color_aspects_param.sAspects.mRange, color_aspects_param.sAspects.mPrimaries,
+      color_aspects_param.sAspects.mMatrixCoeffs, color_aspects_param.sAspects.mTransfer);
+
+  OMX_ERRORTYPE err = gst_omx_component_set_config (self->enc,
+      OMX_QTIIndexConfigDescribeColorAspects, &color_aspects_param);
+  if (err != OMX_ErrorNone) {
+      GST_ERROR_OBJECT (self,
+          "can't set OMX_QTIIndexConfigDescribeColorAspects %s (0x%08x)",
+           gst_omx_error_to_string (err), err);
+      return FALSE;
+  }
+  return TRUE;
+}
 
 static OMX_ERRORTYPE SetVendorRateControlMode(GstOMXVideoEnc * self, OMX_VIDEO_CONTROLRATETYPE eControlRate)
 {
@@ -1731,6 +1949,9 @@ gst_omx_video_enc_set_property (GObject * object, guint prop_id,
       self->crop_height = g_value_get_uint (value);
       break;
 #endif
+    case PROP_EMBED_COLOR_SPACE_INFO:
+      self->embed_color_space_info = g_value_get_boolean (value);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -1877,6 +2098,9 @@ gst_omx_video_enc_get_property (GObject * object, guint prop_id, GValue * value,
 #endif
     case PROP_TARGET_BITRATE_SAVING_MODE:
       g_value_set_enum (value, self->bitrate_saving_mode);
+      break;
+    case PROP_EMBED_COLOR_SPACE_INFO:
+      g_value_set_boolean (value, self->embed_color_space_info);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -3723,6 +3947,18 @@ gst_omx_video_enc_handle_frame (GstVideoEncoder * encoder,
   }
 
   if (!self->started) {
+    if (self->embed_color_space_info) {
+      if (self->input_state->caps && !gst_caps_is_empty(self->input_state->caps)) {
+        GST_INFO_OBJECT(self, "caps on input pad: %" GST_PTR_FORMAT, self->input_state->caps);
+        GstStructure *s = gst_caps_get_structure (self->input_state->caps, 0);
+        gchar *colorimetry_string = gst_structure_get_string (s, "colorimetry");
+        if (colorimetry_string) {
+          GstVideoInfo *info = &self->input_state->info;
+          update_describe_color_aspects (self, info->colorimetry.range, info->colorimetry.primaries,
+          info->colorimetry.matrix, info->colorimetry.transfer);
+        }
+      }
+    }
     if (gst_omx_port_is_flushing (self->enc_out_port)) {
       if (!gst_omx_video_enc_enable (self, frame->input_buffer))
         goto enable_error;

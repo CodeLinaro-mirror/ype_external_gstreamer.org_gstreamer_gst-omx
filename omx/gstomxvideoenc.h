@@ -18,6 +18,12 @@
  *
  */
 
+/*
+ * Changes from Qualcomm Technologies, Inc. are provided under the following license:
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * SPDX-License-Identifier: BSD-3-Clause-Clear
+ */
+
 #ifndef __GST_OMX_VIDEO_ENC_H__
 #define __GST_OMX_VIDEO_ENC_H__
 
@@ -150,6 +156,7 @@ struct _GstOMXVideoEnc
 #ifdef USE_OMX_TARGET_ZYNQ_USCALE_PLUS
   GEnumClass *alg_roi_quality_enum_class;
 #endif
+  gboolean embed_color_space_info;
 };
 
 struct _GstOMXVideoEncClass
