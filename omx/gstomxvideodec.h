@@ -124,6 +124,7 @@ struct _GstOMXVideoDec
   struct gbm_device* gbm_dev;
 
   gboolean isubwc;
+  gboolean is10bit;
 };
 
 struct _GstOMXVideoDecClass

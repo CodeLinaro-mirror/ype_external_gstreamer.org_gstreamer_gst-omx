@@ -184,6 +184,8 @@ gst_omx_h265_dec_set_format (GstOMXVideoDec * dec, GstOMXPort * port,
   GstOMXVideoDecClass *klass = GST_OMX_VIDEO_DEC_GET_CLASS (dec);
   OMX_PARAM_PORTDEFINITIONTYPE port_def;
   OMX_ERRORTYPE err;
+  const GstStructure *s;
+  const gchar *profile_string = NULL;
 
   gst_omx_port_get_port_definition (port, &port_def);
   port_def.format.video.eCompressionFormat =
@@ -195,6 +197,20 @@ gst_omx_h265_dec_set_format (GstOMXVideoDec * dec, GstOMXPort * port,
   if (klass->cdata.hacks & GST_OMX_HACK_PASS_PROFILE_TO_DECODER) {
     if (!set_profile_and_level (GST_OMX_H265_DEC (dec), state))
       return FALSE;
+  }
+
+  GST_DEBUG_OBJECT (dec, "state caps: %" GST_PTR_FORMAT,
+      state->caps);
+
+  s = gst_caps_get_structure (state->caps, 0);
+  profile_string = gst_structure_get_string (s, "profile");
+  if (!profile_string) {
+    GST_DEBUG_OBJECT (dec, "no profile field in caps");
+  } else {
+    GST_DEBUG_OBJECT (dec, "profile:%s", profile_string);
+    if (!g_strcmp0 (profile_string, "main-10")) {
+      dec->is10bit = TRUE;
+    }
   }
 
   return TRUE;
