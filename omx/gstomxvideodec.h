@@ -113,6 +113,7 @@ struct _GstOMXVideoDec
   gboolean low_latency_mode;
   gboolean omx_skipcropupdate;
   gboolean deinterlace_mode;
+  guint dynamic_input_buffer_mode;
 
   void* gbm_lib;
   struct gbm_device * (*gbm_api_create_device)(int fd);
