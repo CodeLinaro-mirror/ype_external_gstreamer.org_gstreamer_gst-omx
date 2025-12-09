@@ -30,7 +30,6 @@
 #include <gst/video/gstvideodecoder.h>
 
 #include "gstomx.h"
-
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dlfcn.h>
@@ -115,6 +114,7 @@ struct _GstOMXVideoDec
   gboolean omx_skipcropupdate;
   gboolean deinterlace_mode;
   guint dynamic_input_buffer_mode;
+  gboolean multi_resolution;
 
   void* gbm_lib;
   struct gbm_device * (*gbm_api_create_device)(int fd);
