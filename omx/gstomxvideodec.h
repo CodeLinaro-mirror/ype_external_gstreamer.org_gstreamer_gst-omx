@@ -111,6 +111,7 @@ struct _GstOMXVideoDec
 #endif
   guint output_picture_order_mode;
   gboolean low_latency_mode;
+  gboolean secure;
   gboolean omx_skipcropupdate;
   gboolean deinterlace_mode;
   guint dynamic_input_buffer_mode;
