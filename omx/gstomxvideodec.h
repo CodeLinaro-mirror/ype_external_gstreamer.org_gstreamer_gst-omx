@@ -116,6 +116,7 @@ struct _GstOMXVideoDec
   guint dynamic_input_buffer_mode;
   gboolean multi_resolution;
   guint input_buffer_size_limit;
+  guint negotiate_mode_reconfig_output;
 
   void* gbm_lib;
   struct gbm_device * (*gbm_api_create_device)(int fd);
