@@ -53,6 +53,7 @@
 #include "gstomxvideodec.h"
 #include "gstomxmpeg2videodec.h"
 #include "gstomxh264dec.h"
+#include "gstomxvp9dec.h"
 #ifdef _OMX_ZERO_MEMCOPY_RENDERING_
 #include "OMX_QCOMExtns.h"
 #endif
@@ -1780,12 +1781,24 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
     /* We share buffers between decoder output port and display. Display
      * needs to hold some buffers, which makes the decoder lack of buffer
      * in some cases. Therefore, increase count of decoder output buffer by 4.
+     * For vp9 secure decoding, just increase by 1 under some condition,
+     * because secure gbm memory is limited.
      */
     if (!self->use_buffers) {
+      guint cnt_increase = 0;
       err = gst_omx_port_update_port_definition (port, NULL);
-      port->port_def.nBufferCountActual = port->port_def.nBufferCountActual + 4;
+      if (self->secure && GST_IS_OMX_VP9_DEC(self) && port->port_def.nBufferCountActual >= 15
+          && port->port_def.format.video.nFrameWidth * port->port_def.format.video.nFrameHeight >= 1920*1080)
+      {
+        cnt_increase = 1;
+      } else {
+        cnt_increase = 4;
+      }
+
+      port->port_def.nBufferCountActual += cnt_increase;
       min = max = port->port_def.nBufferCountActual;
-      GST_DEBUG_OBJECT (self, "increased output buffer count to %d, min max also updated", port->port_def.nBufferCountActual);
+      GST_DEBUG_OBJECT (self, "increased output buffer count from %d to %d, min max also updated",
+          port->port_def.nBufferCountActual - cnt_increase, port->port_def.nBufferCountActual);
       if (err == OMX_ErrorNone) {
         err = gst_omx_port_update_port_definition (port, &port->port_def);
       }
