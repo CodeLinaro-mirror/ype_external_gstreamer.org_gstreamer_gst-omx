@@ -1930,9 +1930,10 @@ gst_omx_video_dec_deallocate_output_buffers (GstOMXVideoDec * self)
       * back to the output pool, they can be freed when pool is finalized.
       */
       gst_omx_port_deallocate_buffers (self->dec_out_port);
-    } else {
-      gst_buffer_pool_set_active (self->out_port_pool, FALSE);
     }
+
+    /* Pool will free buffers when stopping */
+    gst_buffer_pool_set_active (self->out_port_pool, FALSE);
 #if 0
     gst_buffer_pool_wait_released (self->out_port_pool);
 #endif
