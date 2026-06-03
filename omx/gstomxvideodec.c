@@ -891,6 +891,11 @@ gst_omx_video_dec_open (GstVideoDecoder * decoder)
 
   GST_DEBUG_OBJECT (self, "Opened decoder");
 
+  self->dec_in_port->multi_resolution = self->dec_out_port->multi_resolution = self->multi_resolution;
+
+  GST_INFO_OBJECT (self, "Input/Output port multi-resolution %d",
+      (int)self->multi_resolution);
+
 #if defined (USE_OMX_TARGET_RPI) && defined (HAVE_GST_GL)
   GST_DEBUG_OBJECT (self, "Opening EGL renderer");
   self->egl_render =
@@ -1440,7 +1445,6 @@ gst_omx_video_dec_allocate_output_buffers (GstOMXVideoDec * self)
 #else
   port = self->dec_out_port;
 #endif
-  port->multi_resolution = self->multi_resolution;
 
   pool = gst_video_decoder_get_buffer_pool (GST_VIDEO_DECODER (self));
   /* do not use out_port_pool */
