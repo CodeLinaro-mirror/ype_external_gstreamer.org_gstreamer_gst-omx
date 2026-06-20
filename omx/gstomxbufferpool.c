@@ -419,7 +419,7 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
     if (pool->port->multi_resolution) {
       struct gbm_bo * gbmbo = NULL;
       struct gbm_import_fd_data gbmbufinfo = {0};
-      guint gbmflags = GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING;
+      guint gbmflags = GBM_BO_USE_SCANOUT;
       GstOMXAllocator *allocator = pool->allocator;
       int fd = -1;
 
@@ -429,6 +429,7 @@ gst_omx_buffer_pool_alloc_buffer (GstBufferPool * bpool,
       switch (GST_VIDEO_INFO_FORMAT (&pool->video_info)) {
         case GST_VIDEO_FORMAT_NV12:
           gbmbufinfo.format = GBM_FORMAT_NV12;
+          gbmflags |= GBM_BO_USE_RENDERING;
           break;
         case GST_VIDEO_FORMAT_NV12_10LE32:
           gbmbufinfo.format = GBM_FORMAT_YCbCr_420_TP10_UBWC;//decoder TP10 always should have ubwc
